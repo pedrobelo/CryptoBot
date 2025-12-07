@@ -1,7 +1,5 @@
-use std::collections::HashMap;
 use std::error::Error;
-use tokio_tungstenite::tungstenite::Message;
-use tungstenite::Utf8Bytes;
+use tungstenite::Bytes;
 
 pub struct HttpRequest {
     pub url: String,
@@ -32,8 +30,11 @@ pub trait RestAdapter {
     fn parse_fetch_pairs_response(body: &str) -> Result<Vec<TradingPair>, Box<dyn Error>>;
 }
 
-pub trait WebSocketAdapter: Send {
+pub trait WebSocketAdapter: 'static + Send + Sync {
     fn get_ws_url(&self) -> String;
-    fn get_subscription_message(&self) -> Option<Message>;
-    fn parse_message(&self, msg: &Utf8Bytes) -> Result<(TradingPair, TopOfBook), Box<dyn Error>>;
+    fn get_subscription_message(&self) -> Option<String>;
+    fn parse_message(
+        &self,
+        msg: &Bytes,
+    ) -> Result<Option<(TradingPair, TopOfBook)>, Box<dyn Error>>;
 }

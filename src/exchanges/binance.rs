@@ -1,8 +1,8 @@
 use crate::exchanges::adapters::{OrderLevel, TopOfBook, TradingPair, WebSocketAdapter};
+use bytes::Bytes;
 use serde::Deserialize;
 use std::collections::HashMap;
 use std::error::Error;
-use tungstenite::{Message, Utf8Bytes};
 
 #[derive(Clone)]
 pub struct Binance {
@@ -16,7 +16,7 @@ impl Binance {
             .iter()
             .map(|pair| {
                 (
-                    format!("{}{}", pair.base.to_uppercase(), pair.quote),
+                    format!("{}{}", pair.base.to_uppercase(), pair.quote.to_uppercase()),
                     pair.clone(),
                 )
             })
@@ -51,11 +51,14 @@ impl WebSocketAdapter for Binance {
         )
     }
 
-    fn get_subscription_message(&self) -> Option<Message> {
+    fn get_subscription_message(&self) -> Option<String> {
         None
     }
 
-    fn parse_message(&self, msg: &Utf8Bytes) -> Result<(TradingPair, TopOfBook), Box<dyn Error>> {
+    fn parse_message(
+        &self,
+        msg: &Bytes,
+    ) -> Result<Option<(TradingPair, TopOfBook)>, Box<dyn Error>> {
         let m: BookTickerMsg = serde_json::from_slice(msg.as_ref())?;
 
         let trading_pair = self
@@ -74,7 +77,7 @@ impl WebSocketAdapter for Binance {
             },
         };
 
-        Ok((trading_pair.clone(), tob))
+        Ok(Some((trading_pair.clone(), tob)))
     }
 }
 

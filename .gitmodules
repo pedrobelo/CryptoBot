@@ -1,0 +1,3 @@
+[submodule "mexc-proto"]
+	path = mexc-proto
+	url = https://github.com/mexcdevelop/websocket-proto

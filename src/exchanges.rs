@@ -1,4 +1,6 @@
 pub mod adapters;
 pub mod binance;
-pub mod rest_client;
-pub mod web_socket_client;
+pub mod connectivity;
+mod macros;
+pub mod mexc;
+mod mexc_proto;
