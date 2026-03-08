@@ -1,22 +1,27 @@
 [package]
 name = "crypto_bot"
 version = "0.1.0"
-edition = "2021"
+edition = "2024"
 
 [dependencies]
-bytes = "1.11.0"
-chrono = "0.4.42"
-dashmap = "6.1.0"
-paste = "1.0.15"
-prost = "0.14.1"
-tokio = { version = "1.48.0", features = ["full"] }
-tokio-tungstenite = { version = "0.28.0", features = ["native-tls"] }
-tungstenite = "0.28.0"
-tracing = "0.1.43"
-serde_json = "1.0.145"
-serde = { version = "1.0.228", features = ["derive"] }
-futures-util = "0.3.31"
-async-trait = "0.1.89"
+bytes = "1.11"
+chrono = "0.4"
+dashmap = "6.1"
+futures-util = "0.3"
+hex = "0.4"
+hmac = "0.12"
+paste = "1.0"
+prost = "0.14"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+serde_with = "3.16"
+sha2 = "0.10"
+tokio = { version = "1.48", features = ["full"] }
+tokio-tungstenite = { version = "0.28", features = ["native-tls"] }
+tracing = "0.1"
+tungstenite = "0.28"
+reqwest = { version = "0.13", features = ["json"] }
+anyhow = "1.0.100"
 
 [dev-dependencies]
 mockall = "0.14.0"
