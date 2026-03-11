@@ -1,3 +1,4 @@
+use crate::exchanges::exchange_error2::ExchangeError2;
 use crate::exchanges::network::types::WsMessage;
 use crate::exchanges::network::websockets::connection::Connection;
 use crate::exchanges::network::websockets::types::WebsocketError;
@@ -20,9 +21,9 @@ const TIMEOUT_INTERVAL: Duration = Duration::from_secs(5);
 pub struct TransportLayer<FUrl, FUrlFut, FInit, FInitFut>
 where
     FUrl: Fn() -> FUrlFut,
-    FUrlFut: Future<Output = Result<String, WebsocketError>>,
+    FUrlFut: Future<Output = Result<String, ExchangeError2>>,
     FInit: Fn() -> FInitFut,
-    FInitFut: Future<Output = Result<String, WebsocketError>>,
+    FInitFut: Future<Output = Result<String, ExchangeError2>>,
 {
     generate_url: FUrl,
     subscription_message: FInit,
@@ -33,9 +34,9 @@ where
 impl<FUrl, FUrlFut, FInit, FInitFut> TransportLayer<FUrl, FUrlFut, FInit, FInitFut>
 where
     FUrl: Fn() -> FUrlFut,
-    FUrlFut: Future<Output = Result<String, WebsocketError>>,
+    FUrlFut: Future<Output = Result<String, ExchangeError2>>,
     FInit: Fn() -> FInitFut,
-    FInitFut: Future<Output = Result<String, WebsocketError>>,
+    FInitFut: Future<Output = Result<String, ExchangeError2>>,
 {
     pub fn new(generate_url: FUrl, subscription_message: FInit) -> Self {
         Self {
@@ -70,7 +71,7 @@ where
             Ok(msg) => {
                 ws_stream.send(Message::text(msg)).await?;
             }
-            Err(WebsocketError::MissingMessageConfiguration) => {}
+            Err(ExchangeError2::MissingSubscriptionMessage) => {}
             Err(e) => return Err(e.into()),
         }
 
@@ -158,7 +159,7 @@ mod tests {
                 if with_subscription {
                     Ok(DUMMY_SUBSCRIPTION.to_string())
                 } else {
-                    Err(WebsocketError::MissingMessageConfiguration)
+                    Err(ExchangeError2::MissingSubscriptionMessage)
                 }
             },
         );
@@ -191,7 +192,7 @@ mod tests {
         let (url, mut server) = WebSocketServer::new().await;
         let mut ws_connection = TransportLayer::new(
             || async { Ok(url.clone()) },
-            || async { Err(WebsocketError::MissingMessageConfiguration) },
+            || async { Err(ExchangeError2::MissingSubscriptionMessage) },
         );
 
         server.send(Message::Ping(DUMMY_MESSAGE.into())).await;
@@ -208,7 +209,7 @@ mod tests {
         let (url, mut server) = WebSocketServer::new().await;
         let mut ws_connection = TransportLayer::new(
             || async { Ok(url.clone()) },
-            || async { Err(WebsocketError::MissingMessageConfiguration) },
+            || async { Err(ExchangeError2::MissingSubscriptionMessage) },
         );
 
         let _ = timeout(Duration::from_secs(3), ws_connection.next_message()).await;
@@ -221,7 +222,7 @@ mod tests {
         let (url, mut server) = WebSocketServer::new().await;
         let mut ws_connection = TransportLayer::new(
             || async { Ok(url.clone()) },
-            || async { Err(WebsocketError::MissingMessageConfiguration) },
+            || async { Err(ExchangeError2::MissingSubscriptionMessage) },
         );
 
         server.send(Message::Close(None)).await;
@@ -247,7 +248,7 @@ mod tests {
 
         let mut ws_connection = TransportLayer::new(
             || async { Ok(url.clone()) },
-            || async { Err(WebsocketError::MissingMessageConfiguration) },
+            || async { Err(ExchangeError2::MissingSubscriptionMessage) },
         );
 
         assert!(matches!(
@@ -262,7 +263,7 @@ mod tests {
 
         let mut ws_connection = TransportLayer::new(
             || async { Ok(invalid_url.clone()) },
-            || async { Err(WebsocketError::MissingMessageConfiguration) },
+            || async { Err(ExchangeError2::MissingSubscriptionMessage) },
         );
 
         assert!(ws_connection.next_message().await.is_err());
@@ -273,7 +274,7 @@ mod tests {
         let (url, mut server) = WebSocketServer::new().await;
         let mut ws_connection = TransportLayer::new(
             || async { Ok(url.clone()) },
-            || async { Err(WebsocketError::MissingMessageConfiguration) },
+            || async { Err(ExchangeError2::MissingSubscriptionMessage) },
         );
 
         // Send a Pong followed by a Text message — Pong should be silently
@@ -301,7 +302,7 @@ mod tests {
                 let urls = urls.clone();
                 async move { Ok(urls.lock().unwrap().pop().unwrap()) }
             },
-            || async { Err(WebsocketError::MissingMessageConfiguration) },
+            || async { Err(ExchangeError2::MissingSubscriptionMessage) },
         );
 
         // First connection: server closes it

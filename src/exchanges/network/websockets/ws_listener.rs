@@ -1,4 +1,4 @@
-use crate::exchanges::network::websockets::exchange_adapter::WsAdapter2;
+use crate::exchanges::exchange_adapter::WsAdapter2;
 use crate::exchanges::network::websockets::transport_layer::TransportLayer;
 use tracing::{error, warn};
 
@@ -33,10 +33,10 @@ pub async fn listen_to_ws<A: WsAdapter2>(adapter: A) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::exchanges::exchange_adapter::MockWsAdapter2;
+    use crate::exchanges::exchange_error2::ExchangeError2;
     use crate::exchanges::network::types::WsMessage;
-    use crate::exchanges::network::websockets::exchange_adapter::MockWsAdapter2;
     use crate::exchanges::network::websockets::test_utils::test_utils::WebSocketServer;
-    use crate::exchanges::network::websockets::types::WebsocketError;
     use mockall::predicate::eq;
     use std::time::Duration;
     use tokio::time::sleep;
@@ -97,7 +97,7 @@ mod tests {
         adapter
             .expect_handle_message()
             .once()
-            .returning(|_| Err(WebsocketError::ClosedByRemote));
+            .returning(|_| Err(ExchangeError2::MissingSubscriptionMessage));
         adapter
             .expect_handle_message()
             .once()
