@@ -1,3 +1,5 @@
+use crate::exchanges::network::rest::rest_errors::RestError;
+use prost::DecodeError;
 use std::fmt::Display;
 use std::num::ParseFloatError;
 
@@ -5,11 +7,14 @@ use std::num::ParseFloatError;
 pub enum ExchangeError2 {
     NonExistentPair(String),
     UnexpectedMessageFromExchange(String),
+    DecodeError(DecodeError),
 
     ParsingError(ParseFloatError),
     SerdeError(serde_json::Error),
 
     MissingSubscriptionMessage,
+
+    TransportError(RestError),
 }
 
 impl Display for ExchangeError2 {
@@ -21,6 +26,9 @@ impl Display for ExchangeError2 {
             ExchangeError2::UnexpectedMessageFromExchange(msg) => {
                 write!(f, "Unexpected message from Exchange: {}", msg)
             }
+            ExchangeError2::DecodeError(err) => {
+                write!(f, "Decode error: {}", err)
+            }
             ExchangeError2::ParsingError(parse_error) => {
                 write!(f, "Parsing error: {}", parse_error)
             }
@@ -29,6 +37,9 @@ impl Display for ExchangeError2 {
             }
             ExchangeError2::MissingSubscriptionMessage => {
                 write!(f, "Missing subscription message")
+            }
+            ExchangeError2::TransportError(rest_error) => {
+                write!(f, "Rest error: {}", rest_error)
             }
         }
     }
@@ -60,5 +71,17 @@ impl From<ParseFloatError> for ExchangeError2 {
 impl From<serde_json::Error> for ExchangeError2 {
     fn from(err: serde_json::Error) -> Self {
         ExchangeError2::SerdeError(err)
+    }
+}
+
+impl From<DecodeError> for ExchangeError2 {
+    fn from(err: DecodeError) -> ExchangeError2 {
+        ExchangeError2::DecodeError(err)
+    }
+}
+
+impl From<RestError> for ExchangeError2 {
+    fn from(err: RestError) -> ExchangeError2 {
+        ExchangeError2::TransportError(err)
     }
 }
