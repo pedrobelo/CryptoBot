@@ -1,5 +1,7 @@
 use crate::exchanges::exchange_adapter::WsAdapter2;
 use crate::exchanges::exchange_error2::ExchangeError2;
+use crate::exchanges::kucoin::kucoin_rest_client::KucoinPublicClient;
+use crate::exchanges::network::rest::rest_http::HttpTransport;
 use crate::exchanges::network::types::WsMessage;
 use crate::exchanges::types::{OrderLevel, TopOfBook, TradingPair};
 use crate::exchanges::utils::pairs_converter::PairsConverter;
@@ -9,31 +11,35 @@ use std::sync::Arc;
 use tracing::warn;
 
 #[allow(dead_code)]
-pub struct KucoinTobAdapter {
+pub struct KucoinTobAdapter<T: HttpTransport> {
     top_of_books: Arc<DashMap<TradingPair, TopOfBook>>,
     pairs_converter: PairsConverter,
+    rest_client: KucoinPublicClient<T>,
 }
 
 #[allow(dead_code)]
-impl KucoinTobAdapter {
+impl<T: HttpTransport> KucoinTobAdapter<T> {
     pub fn new(
         top_of_books: Arc<DashMap<TradingPair, TopOfBook>>,
         pairs_converter: PairsConverter,
-    ) -> KucoinTobAdapter {
+        rest_client: KucoinPublicClient<T>,
+    ) -> KucoinTobAdapter<T> {
         Self {
             top_of_books,
             pairs_converter,
+            rest_client,
         }
     }
 }
 
-impl WsAdapter2 for KucoinTobAdapter {
+impl<T: HttpTransport + 'static> WsAdapter2 for KucoinTobAdapter<T> {
     async fn handle_connection_close(&self) {
         self.top_of_books.clear();
     }
 
     async fn generate_url(&self) -> Result<String, ExchangeError2> {
-        Ok("wss://ws-api-spot.kucoin.com".to_string())
+        let (endpoint, token) = self.rest_client.get_public_token().await?;
+        Ok(format!("{endpoint}?token={token}"))
     }
 
     async fn generate_subscription_message(&self) -> Result<String, ExchangeError2> {
@@ -55,6 +61,10 @@ impl WsAdapter2 for KucoinTobAdapter {
     async fn handle_message(&self, msg: &WsMessage) -> Result<(), ExchangeError2> {
         match msg {
             WsMessage::Text(text) => {
+                if text.contains("\"welcome\"") {
+                    return Ok(());
+                }
+
                 // Deserialize generic wrapper
                 let m: KucoinLevel1Msg = serde_json::from_slice(text.as_ref())?;
 
@@ -123,11 +133,13 @@ struct Level1Data {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::exchanges::network::rest::rest_http::MockHttpTransport;
     use crate::exchanges::network::types::WsMessage;
     use crate::exchanges::test_utils::{
         assert_tobs_are_equal, test_create_pair, test_create_tob, test_create_tob_entry,
     };
     use crate::exchanges::types::{OrderLevel, TopOfBook, TradingPair};
+    use mockall::predicate::{always, eq};
 
     const BTC: &str = "BTC";
     const ETH: &str = "ETH";
@@ -159,13 +171,30 @@ mod tests {
         )
     }
 
-    fn create_test_adapter() -> (Arc<DashMap<TradingPair, TopOfBook>>, KucoinTobAdapter) {
+    fn create_test_adapter() -> (
+        Arc<DashMap<TradingPair, TopOfBook>>,
+        KucoinTobAdapter<MockHttpTransport>,
+    ) {
         let top_of_books = Arc::new(DashMap::new());
         let pairs_converter = PairsConverter::new(
             &[test_create_pair(BTC, USDT), test_create_pair(ETH, USDT)],
             "-",
         );
-        let kucoin_tob_adapter = KucoinTobAdapter::new(top_of_books.clone(), pairs_converter);
+        let mut mock_http_transport = MockHttpTransport::default();
+        mock_http_transport
+            .expect_post()
+            .with(
+                eq("https://api.kucoin.com/api/v1/bullet-public"),
+                always(),
+                eq(String::new()),
+            )
+            .returning(|_, _, _| Ok(make_valid_response()));
+
+        let kucoin_tob_adapter = KucoinTobAdapter::new(
+            top_of_books.clone(),
+            pairs_converter,
+            KucoinPublicClient::new(mock_http_transport),
+        );
         (top_of_books, kucoin_tob_adapter)
     }
 
@@ -191,7 +220,7 @@ mod tests {
         let (_, adapter) = create_test_adapter();
         let url = adapter.generate_url().await.unwrap();
 
-        assert_eq!(url, "wss://ws-api-spot.kucoin.com");
+        assert_eq!(url, "wss://ws-api.kucoin.com/endpoint?token=abc123token");
     }
 
     #[tokio::test]
@@ -365,5 +394,24 @@ mod tests {
 
         let result = adapter.handle_message(&create_text_message(json)).await;
         assert!(result.is_err());
+    }
+
+    pub fn make_valid_response() -> String {
+        r#"{
+            "code": "200000",
+            "data": {
+                "token": "abc123token",
+                "instanceServers": [
+                    {
+                        "endpoint": "wss://ws-api.kucoin.com/endpoint",
+                        "encrypt": true,
+                        "protocol": "websocket",
+                        "pingInterval": 18000,
+                        "pingTimeout": 10000
+                    }
+                ]
+            }
+        }"#
+        .to_string()
     }
 }

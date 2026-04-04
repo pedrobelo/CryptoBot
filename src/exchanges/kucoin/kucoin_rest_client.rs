@@ -1,5 +1,7 @@
 use crate::exchanges::exchange_error2::ExchangeError2;
-use crate::exchanges::exchange_error2::ExchangeError2::SerdeError;
+use crate::exchanges::exchange_error2::ExchangeError2::{
+    SerdeError, UnexpectedMessageFromExchange,
+};
 use crate::exchanges::network::rest::rest_http::HttpTransport;
 use serde::Deserialize;
 use std::collections::HashMap;
@@ -52,7 +54,7 @@ impl<T: HttpTransport> KucoinPublicClient<T> {
     ///
     /// Returns the WebSocket token and available instance servers.
     /// No authentication required.
-    pub async fn get_public_token(&self) -> Result<PublicTokenData, ExchangeError2> {
+    pub async fn get_public_token(&self) -> Result<(String, String), ExchangeError2> {
         let url = format!("{}/api/v1/bullet-public", KUCOIN_BASE_URL);
 
         let raw = self
@@ -62,7 +64,14 @@ impl<T: HttpTransport> KucoinPublicClient<T> {
 
         let parsed: PublicTokenResponse = serde_json::from_str(&raw).map_err(SerdeError)?;
 
-        Ok(parsed.data)
+        let server = parsed
+            .data
+            .instance_servers
+            .into_iter()
+            .next()
+            .ok_or_else(|| UnexpectedMessageFromExchange("No instance servers returned".into()))?;
+
+        Ok((server.endpoint, parsed.data.token))
     }
 }
 
@@ -78,7 +87,7 @@ mod tests {
     use crate::exchanges::network::rest::rest_http::MockHttpTransport;
     use mockall::predicate::*;
 
-    fn make_valid_response() -> String {
+    pub fn make_valid_response() -> String {
         r#"{
             "code": "200000",
             "data": {
@@ -110,14 +119,10 @@ mod tests {
             .returning(|_, _, _| Ok(make_valid_response()));
 
         let client = KucoinPublicClient::new(mock);
-        let data = client.get_public_token().await.unwrap();
+        let (endpoint, token) = client.get_public_token().await.unwrap();
 
-        assert_eq!(data.token, "abc123token");
-        assert_eq!(data.instance_servers.len(), 1);
-        assert_eq!(
-            data.instance_servers[0].endpoint,
-            "wss://ws-api.kucoin.com/endpoint"
-        );
+        assert_eq!(token, "abc123token");
+        assert_eq!(endpoint, "wss://ws-api.kucoin.com/endpoint");
     }
 
     #[tokio::test]
