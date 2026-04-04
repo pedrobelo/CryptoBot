@@ -1,15 +1,12 @@
-use crate::create_tob_adapter;
 use crate::exchanges::exchange_adapter::WsAdapter2;
-use crate::exchanges::exchange_error::ExchangeError;
 use crate::exchanges::exchange_error2::ExchangeError2;
 use crate::exchanges::exchange_error2::ExchangeError2::MissingSubscriptionMessage;
 use crate::exchanges::network::types::WsMessage;
-use crate::exchanges::network::ws_adapter::WsAdapter;
 use crate::exchanges::types::{OrderLevel, TopOfBook, TradingPair};
 use crate::exchanges::utils::pairs_converter::PairsConverter;
 use dashmap::DashMap;
 use serde::Deserialize;
-use std::sync::{Arc, Weak};
+use std::sync::Arc;
 use tracing::warn;
 
 pub struct BinanceTobAdapter {
