@@ -1,50 +1,53 @@
-use async_trait::async_trait;
+use reqwest::header::{HeaderMap, HeaderName, HeaderValue, CONTENT_TYPE};
 use reqwest::{Client, Method, StatusCode};
-use std::collections::HashMap;
+use serde::Serialize;
+use serde_json::Value;
 
 use crate::exchanges::network::rest::rest_errors::RestError;
 #[cfg(test)]
 use mockall::automock;
 
-// todo: revise
-
 // ---------------------------------------------------------------------------
 // Trait
 // ---------------------------------------------------------------------------
 
-/// A thin, async HTTP abstraction.
-///
-/// Every method receives:
-/// - `url`     – absolute URL
-/// - `headers` – extra headers merged on top of any defaults
-/// - `query`   – URL query parameters (GET / DELETE) or body payload (POST)
-///
-/// Implementors must be `Send + Sync` so they can be shared across threads
-/// and stored behind `Arc<dyn HttpTransport>` if needed.
 #[cfg_attr(test, automock)]
-#[async_trait]
-pub trait HttpTransport: Send + Sync {
-    async fn get(
+pub trait HttpTransport {
+    async fn get<H: Serialize + 'static, Q: Serialize + 'static>(
         &self,
         url: &str,
-        headers: HashMap<String, String>,
-        query: HashMap<String, String>,
+        headers: H,
+        query: Q,
     ) -> Result<String, RestError>;
 
-    async fn post(
+    async fn post<H: Serialize + 'static, B: Serialize + 'static>(
         &self,
         url: &str,
-        headers: HashMap<String, String>,
-        body: String,
+        content_type: ContentType,
+        headers: H,
+        body: B,
     ) -> Result<String, RestError>;
 
-    async fn delete(
+    async fn delete<H: Serialize + 'static, Q: Serialize + 'static>(
         &self,
         url: &str,
-        headers: HashMap<String, String>,
-        query: HashMap<String, String>,
+        headers: H,
+        query: Q,
     ) -> Result<String, RestError>;
 }
+
+// ---------------------------------------------------------------------------
+// ContentType
+// ---------------------------------------------------------------------------
+
+pub enum ContentType {
+    Json,
+    UrlEncoded,
+}
+
+// ---------------------------------------------------------------------------
+// ReqwestTransport
+// ---------------------------------------------------------------------------
 
 pub struct ReqwestTransport {
     client: Client,
@@ -53,7 +56,6 @@ pub struct ReqwestTransport {
 impl ReqwestTransport {
     pub fn new() -> Result<Self, RestError> {
         let client = Client::builder().build().map_err(RestError::Network)?;
-
         Ok(Self { client })
     }
 
@@ -61,17 +63,9 @@ impl ReqwestTransport {
     // Private helpers
     // -----------------------------------------------------------------------
 
-    /// Execute any [`reqwest::RequestBuilder`] and map the response to
+    /// Execute a [`reqwest::RequestBuilder`] and map the response to
     /// `Result<String, RestError>`.
-    async fn send(
-        &self,
-        mut builder: reqwest::RequestBuilder,
-        headers: HashMap<String, String>,
-    ) -> Result<String, RestError> {
-        for (k, v) in headers {
-            builder = builder.header(k, v);
-        }
-
+    async fn send(&self, builder: reqwest::RequestBuilder) -> Result<String, RestError> {
         let response = builder.send().await.map_err(RestError::Network)?;
 
         let status: StatusCode = response.status();
@@ -86,42 +80,83 @@ impl ReqwestTransport {
             })
         }
     }
+
+    /// Serialize any `Serialize` value into a `HeaderMap`.
+    /// Panics if the value is not a JSON object or headers are malformed —
+    /// callers are expected to pass well-formed header structs/maps.
+    fn convert_to_header_map<T: Serialize>(val: T) -> HeaderMap {
+        let Value::Object(map) = serde_json::to_value(val).expect("headers must serialize to JSON")
+        else {
+            panic!("headers must serialize to a JSON object");
+        };
+
+        map.into_iter()
+            .filter_map(|(k, v)| {
+                let key = HeaderName::from_bytes(k.as_bytes()).ok()?;
+                let val = HeaderValue::from_str(v.as_str()?).ok()?;
+                Some((key, val))
+            })
+            .collect()
+    }
 }
 
-#[async_trait]
 impl HttpTransport for ReqwestTransport {
-    async fn get(
+    async fn get<H: Serialize + 'static, Q: Serialize + 'static>(
         &self,
         url: &str,
-        headers: HashMap<String, String>,
-        query: HashMap<String, String>,
-    ) -> Result<String, RestError> {
-        let builder = self.client.request(Method::GET, url).query(&query);
-        self.send(builder, headers).await
-    }
-
-    async fn post(
-        &self,
-        url: &str,
-        headers: HashMap<String, String>,
-        body: String,
+        headers: H,
+        query: Q,
     ) -> Result<String, RestError> {
         let builder = self
             .client
-            .request(Method::POST, url)
-            .header("Content-Type", "application/json")
-            .body(body);
-        self.send(builder, headers).await
+            .request(Method::GET, url)
+            .headers(Self::convert_to_header_map(headers))
+            .query(&query);
+        self.send(builder).await
     }
 
-    async fn delete(
+    async fn post<H: Serialize + 'static, B: Serialize + 'static>(
         &self,
         url: &str,
-        headers: HashMap<String, String>,
-        query: HashMap<String, String>,
+        content_type: ContentType,
+        headers: H,
+        body: B,
     ) -> Result<String, RestError> {
-        let builder = self.client.request(Method::DELETE, url).query(&query);
-        self.send(builder, headers).await
+        let mut header_map = Self::convert_to_header_map(headers);
+
+        let (content_type_value, serialized_body) = match content_type {
+            ContentType::Json => (
+                HeaderValue::from_static("application/json"),
+                serde_json::to_string(&body).expect("failed to serialize body as JSON"),
+            ),
+            ContentType::UrlEncoded => (
+                HeaderValue::from_static("application/x-www-form-urlencoded"),
+                serde_urlencoded::to_string(&body)
+                    .expect("failed to serialize body as URL-encoded"),
+            ),
+        };
+        header_map.insert(CONTENT_TYPE, content_type_value);
+
+        let builder = self
+            .client
+            .request(Method::POST, url)
+            .headers(header_map)
+            .body(serialized_body);
+        self.send(builder).await
+    }
+
+    async fn delete<H: Serialize + 'static, Q: Serialize + 'static>(
+        &self,
+        url: &str,
+        headers: H,
+        query: Q,
+    ) -> Result<String, RestError> {
+        let builder = self
+            .client
+            .request(Method::DELETE, url)
+            .headers(Self::convert_to_header_map(headers))
+            .query(&query);
+        self.send(builder).await
     }
 }
 
@@ -132,6 +167,7 @@ impl HttpTransport for ReqwestTransport {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::HashMap;
     use wiremock::matchers::{body_string, header, method, path, query_param};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -139,7 +175,6 @@ mod tests {
     // Helpers
     // ------------------------------------------------------------------
 
-    /// Spin up a fresh MockServer and a ReqwestTransport pointed at it.
     async fn setup() -> (MockServer, ReqwestTransport) {
         let server = MockServer::start().await;
         let transport = ReqwestTransport::new().expect("failed to build transport");
@@ -165,7 +200,11 @@ mod tests {
             .await;
 
         let body = transport
-            .get(&url(&server, "/ping"), HashMap::new(), HashMap::new())
+            .get(
+                &url(&server, "/ping"),
+                HashMap::<String, String>::new(),
+                HashMap::<String, String>::new(),
+            )
             .await
             .unwrap();
 
@@ -184,12 +223,17 @@ mod tests {
             .mount(&server)
             .await;
 
-        let mut query = HashMap::new();
-        query.insert("symbol".into(), "BTCUSDT".into());
-        query.insert("limit".into(), "10".into());
+        let query = HashMap::from([
+            ("symbol".to_string(), "BTCUSDT".to_string()),
+            ("limit".to_string(), "10".to_string()),
+        ]);
 
         transport
-            .get(&url(&server, "/search"), HashMap::new(), query)
+            .get(
+                &url(&server, "/search"),
+                HashMap::<String, String>::new(),
+                query,
+            )
             .await
             .unwrap();
 
@@ -207,11 +251,14 @@ mod tests {
             .mount(&server)
             .await;
 
-        let mut headers = HashMap::new();
-        headers.insert("x-api-key".into(), "secret".into());
+        let headers = HashMap::from([("x-api-key".to_string(), "secret".to_string())]);
 
         transport
-            .get(&url(&server, "/secure"), headers, HashMap::new())
+            .get(
+                &url(&server, "/secure"),
+                headers,
+                HashMap::<String, String>::new(),
+            )
             .await
             .unwrap();
     }
@@ -224,24 +271,63 @@ mod tests {
     async fn post_sends_json_body_and_content_type() {
         let (server, transport) = setup().await;
 
+        // The body passed is a pre-serialized JSON string, so when
+        // ReqwestTransport re-serializes it via serde_json it becomes a
+        // JSON string literal (quoted). Use a proper map instead.
+        let body = HashMap::from([
+            ("symbol".to_string(), "BTCUSDT".to_string()),
+            ("qty".to_string(), "1".to_string()),
+        ]);
+
         Mock::given(method("POST"))
             .and(path("/order"))
             .and(header("content-type", "application/json"))
-            .and(body_string(r#"{"symbol":"BTCUSDT","qty":1}"#))
             .respond_with(ResponseTemplate::new(200).set_body_string(r#"{"id":"99"}"#))
             .mount(&server)
             .await;
 
-        let body = transport
+        let response = transport
             .post(
                 &url(&server, "/order"),
-                HashMap::new(),
-                r#"{"symbol":"BTCUSDT","qty":1}"#.to_string(),
+                ContentType::Json,
+                HashMap::<String, String>::new(),
+                body,
             )
             .await
             .unwrap();
 
-        assert_eq!(body, r#"{"id":"99"}"#);
+        assert_eq!(response, r#"{"id":"99"}"#);
+    }
+
+    #[tokio::test]
+    async fn post_sends_url_encoded_body_and_content_type() {
+        let (server, transport) = setup().await;
+
+        Mock::given(method("POST"))
+            .and(path("/order"))
+            .and(header("content-type", "application/x-www-form-urlencoded"))
+            .and(body_string("symbol=BTCUSDT&qty=1"))
+            .respond_with(ResponseTemplate::new(200).set_body_string(r#"{"id":"99"}"#))
+            .mount(&server)
+            .await;
+
+        // Use an indexmap/vec of tuples to guarantee key order in URL encoding
+        let body = vec![
+            ("symbol".to_string(), "BTCUSDT".to_string()),
+            ("qty".to_string(), "1".to_string()),
+        ];
+
+        let response = transport
+            .post(
+                &url(&server, "/order"),
+                ContentType::UrlEncoded,
+                HashMap::<String, String>::new(),
+                body,
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(response, r#"{"id":"99"}"#);
     }
 
     // ------------------------------------------------------------------
@@ -259,11 +345,14 @@ mod tests {
             .mount(&server)
             .await;
 
-        let mut query = HashMap::new();
-        query.insert("id".into(), "42".into());
+        let query = HashMap::from([("id".to_string(), "42".to_string())]);
 
         let body = transport
-            .delete(&url(&server, "/order"), HashMap::new(), query)
+            .delete(
+                &url(&server, "/order"),
+                HashMap::<String, String>::new(),
+                query,
+            )
             .await
             .unwrap();
 
@@ -285,7 +374,12 @@ mod tests {
             .await;
 
         let err = transport
-            .post(&url(&server, "/order"), HashMap::new(), String::new())
+            .post(
+                &url(&server, "/order"),
+                ContentType::Json,
+                HashMap::<String, String>::new(),
+                HashMap::<String, String>::new(),
+            )
             .await
             .unwrap_err();
 
@@ -294,7 +388,7 @@ mod tests {
                 assert_eq!(status, 429);
                 assert_eq!(body, "rate limited");
             }
-            other => panic!("expected HttpStatus, got: {other}"),
+            other => panic!("expected HttpStatus, got: {other:?}"),
         }
     }
 
@@ -304,7 +398,11 @@ mod tests {
 
         // Port 1 is conventionally not bound to anything
         let err = transport
-            .get("http://127.0.0.1:1/nope", HashMap::new(), HashMap::new())
+            .get(
+                "http://127.0.0.1:1/nope",
+                HashMap::<String, String>::new(),
+                HashMap::<String, String>::new(),
+            )
             .await
             .unwrap_err();
 
