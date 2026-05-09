@@ -2,7 +2,7 @@ use crate::exchanges::exchange_error2::ExchangeError2;
 use crate::exchanges::exchange_error2::ExchangeError2::{
     SerdeError, UnexpectedMessageFromExchange,
 };
-use crate::exchanges::network::rest::rest_http::HttpTransport;
+use crate::exchanges::network::rest::rest_http::{ContentType, HttpTransport};
 use serde::Deserialize;
 use std::collections::HashMap;
 
@@ -59,7 +59,12 @@ impl<T: HttpTransport> KucoinPublicClient<T> {
 
         let raw = self
             .transport
-            .post(&url, HashMap::new(), String::new())
+            .post(
+                &url,
+                ContentType::Json,
+                HashMap::<String, String>::new(),
+                &String::new(),
+            )
             .await?;
 
         let parsed: PublicTokenResponse = serde_json::from_str(&raw).map_err(SerdeError)?;
@@ -85,7 +90,6 @@ mod tests {
     use crate::exchanges::exchange_error2::ExchangeError2;
     use crate::exchanges::network::rest::rest_errors::RestError;
     use crate::exchanges::network::rest::rest_http::MockHttpTransport;
-    use mockall::predicate::*;
 
     pub fn make_valid_response() -> String {
         r#"{
@@ -111,12 +115,10 @@ mod tests {
         let mut mock = MockHttpTransport::new();
 
         mock.expect_post()
-            .with(
-                eq("https://api.kucoin.com/api/v1/bullet-public"),
-                always(),
-                eq(String::new()),
-            )
-            .returning(|_, _, _| Ok(make_valid_response()));
+            .withf(|url, _content_type, _headers, _body| {
+                url == "https://api.kucoin.com/api/v1/bullet-public"
+            })
+            .returning(|_, _, _: HashMap<String, String>, _| Ok(make_valid_response()));
 
         let client = KucoinPublicClient::new(mock);
         let (endpoint, token) = client.get_public_token().await.unwrap();
@@ -129,12 +131,13 @@ mod tests {
     async fn get_public_token_propagates_http_error() {
         let mut mock = MockHttpTransport::new();
 
-        mock.expect_post().returning(|_, _, _| {
-            Err::<String, RestError>(RestError::HttpStatus {
-                status: 429,
-                body: "rate limited".to_string(),
-            })
-        });
+        mock.expect_post()
+            .returning(|_, _, _: HashMap<String, String>, _| {
+                Err::<String, RestError>(RestError::HttpStatus {
+                    status: 429,
+                    body: "rate limited".to_string(),
+                })
+            });
 
         let client = KucoinPublicClient::new(mock);
         let err = client.get_public_token().await.unwrap_err();
@@ -147,7 +150,7 @@ mod tests {
         let mut mock = MockHttpTransport::new();
 
         mock.expect_post()
-            .returning(|_, _, _| Ok("not json".to_string()));
+            .returning(|_, _, _: HashMap<String, String>, _| Ok("not json".to_string()));
 
         let client = KucoinPublicClient::new(mock);
         let err = client.get_public_token().await.unwrap_err();
