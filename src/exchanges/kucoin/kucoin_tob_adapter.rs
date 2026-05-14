@@ -139,7 +139,7 @@ mod tests {
         assert_tobs_are_equal, test_create_pair, test_create_tob, test_create_tob_entry,
     };
     use crate::exchanges::types::{OrderLevel, TopOfBook, TradingPair};
-    use mockall::predicate::{always, eq};
+    use std::collections::HashMap;
 
     const BTC: &str = "BTC";
     const ETH: &str = "ETH";
@@ -183,17 +183,22 @@ mod tests {
         let mut mock_http_transport = MockHttpTransport::default();
         mock_http_transport
             .expect_post()
-            .with(
-                eq("https://api.kucoin.com/api/v1/bullet-public"),
-                always(),
-                eq(String::new()),
-            )
-            .returning(|_, _, _| Ok(make_valid_response()));
+            .withf(|url, _content_type, _headers, body| {
+                let body_str = serde_urlencoded::to_string(body).unwrap_or_default();
+                url == "https://api.kucoin.com/api/v1/bullet-public" && body_str.is_empty()
+            })
+            .returning(|_, _, _: HashMap<String, String>, _| Ok(make_valid_response()));
 
         let kucoin_tob_adapter = KucoinTobAdapter::new(
             top_of_books.clone(),
-            pairs_converter,
-            KucoinPublicClient::new(mock_http_transport),
+            pairs_converter.clone(),
+            KucoinPublicClient::new(
+                "".to_string(),
+                "".to_string(),
+                "".to_string(),
+                pairs_converter,
+                mock_http_transport,
+            ),
         );
         (top_of_books, kucoin_tob_adapter)
     }
