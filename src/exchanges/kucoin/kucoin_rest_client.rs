@@ -15,7 +15,7 @@ const KUCOIN_BASE_URL: &str = "https://api.kucoin.com";
 // Client
 // ---------------------------------------------------------------------------
 
-pub struct KucoinPublicClient<T: HttpTransport> {
+pub struct KucoinRestClient<T: HttpTransport> {
     api_key: String,
     secret_key: String,
     passphrase: String,
@@ -23,7 +23,7 @@ pub struct KucoinPublicClient<T: HttpTransport> {
     transport: T,
 }
 
-impl<T: HttpTransport> KucoinPublicClient<T> {
+impl<T: HttpTransport> KucoinRestClient<T> {
     pub fn new(
         api_key: String,
         secret_key: String,
@@ -465,8 +465,8 @@ mod tests {
     // Helpers / fixtures
     // -------------------------------------------------------------------------
 
-    fn make_client(mock: MockHttpTransport) -> KucoinPublicClient<MockHttpTransport> {
-        KucoinPublicClient::new(
+    fn make_client(mock: MockHttpTransport) -> KucoinRestClient<MockHttpTransport> {
+        KucoinRestClient::new(
             "key".to_string(),
             "secret".to_string(),
             "passphrase".to_string(),
