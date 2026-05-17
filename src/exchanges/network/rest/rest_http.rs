@@ -1,24 +1,19 @@
+use anyhow::{bail, Result};
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue, CONTENT_TYPE};
 use reqwest::{Client, Method, StatusCode};
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::exchanges::network::rest::rest_errors::RestError;
 #[cfg(test)]
 use mockall::automock;
 
-// ---------------------------------------------------------------------------
+// -------------------------------------------------------------------------------------------------
 // Trait
-// ---------------------------------------------------------------------------
+// -------------------------------------------------------------------------------------------------
 
 #[cfg_attr(test, automock)]
 pub trait HttpTransport {
-    async fn get<H: Serialize + 'static>(
-        &self,
-        url: &str,
-        headers: H,
-        query: &str,
-    ) -> Result<String, RestError>;
+    async fn get<H: Serialize + 'static>(&self, url: &str, headers: H) -> Result<String>;
 
     async fn post<H: Serialize + 'static>(
         &self,
@@ -26,93 +21,89 @@ pub trait HttpTransport {
         content_type: ContentType,
         headers: H,
         body: &str,
-    ) -> Result<String, RestError>;
-
-    async fn delete<H: Serialize + 'static, Q: Serialize + 'static>(
-        &self,
-        url: &str,
-        headers: H,
-        query: Q,
-    ) -> Result<String, RestError>;
+    ) -> Result<String>;
 }
 
-// ---------------------------------------------------------------------------
+// -------------------------------------------------------------------------------------------------
 // ContentType
-// ---------------------------------------------------------------------------
+// -------------------------------------------------------------------------------------------------
 
 pub enum ContentType {
     Json,
     UrlEncoded,
 }
 
-// ---------------------------------------------------------------------------
+// -------------------------------------------------------------------------------------------------
 // ReqwestTransport
-// ---------------------------------------------------------------------------
+// -------------------------------------------------------------------------------------------------
 
+#[derive(Clone)]
 pub struct ReqwestTransport {
     client: Client,
 }
 
 impl ReqwestTransport {
-    pub fn new() -> Result<Self, RestError> {
-        let client = Client::builder().build().map_err(RestError::Network)?;
-        Ok(Self { client })
+    pub fn new() -> Result<Self> {
+        Ok(Self {
+            client: Client::builder().build()?,
+        })
     }
 
     // -----------------------------------------------------------------------
     // Private helpers
     // -----------------------------------------------------------------------
 
-    /// Execute a [`reqwest::RequestBuilder`] and map the response to
-    /// `Result<String, RestError>`.
-    async fn send(&self, builder: reqwest::RequestBuilder) -> Result<String, RestError> {
-        let response = builder.send().await.map_err(RestError::Network)?;
+    async fn send(&self, builder: reqwest::RequestBuilder) -> Result<String> {
+        let response = builder.send().await?;
 
         let status: StatusCode = response.status();
-        let body = response.text().await.map_err(RestError::Body)?;
+        let body = response.text().await?;
 
         if status.is_success() {
             Ok(body)
         } else {
-            Err(RestError::HttpStatus {
-                status: status.as_u16(),
-                body,
-            })
+            bail!(
+                "Http call failed with status code {:#?}. Response: {:#?}",
+                status,
+                body
+            );
         }
     }
 
-    /// Serialize any `Serialize` value into a `HeaderMap`.
-    /// Panics if the value is not a JSON object or headers are malformed —
-    /// callers are expected to pass well-formed header structs/maps.
     fn convert_to_header_map<T: Serialize>(val: T) -> HeaderMap {
-        let Value::Object(map) = serde_json::to_value(val).expect("headers must serialize to JSON")
+        let Value::Object(map) = serde_json::to_value(val).expect("Headers must serialize to JSON")
         else {
-            panic!("headers must serialize to a JSON object");
+            panic!("Headers must serialize to a JSON object");
         };
+        assert!(
+            !map.contains_key("content-type"),
+            "Headers should not specify content-type but did {map:#?}"
+        );
 
         map.into_iter()
-            .filter_map(|(k, v)| {
-                let key = HeaderName::from_bytes(k.as_bytes()).ok()?;
-                let val = HeaderValue::from_str(v.as_str()?).ok()?;
-                Some((key, val))
+            .map(|(k, v)| {
+                let key = HeaderName::from_bytes(k.as_bytes())
+                    .unwrap_or_else(|_| panic!("Invalid header name: {k:?}"));
+                let str_val = match v {
+                    Value::String(s) => s,
+                    other => other.to_string(), // numbers/bools become their JSON representation
+                };
+                let val = HeaderValue::from_str(&str_val)
+                    .unwrap_or_else(|_| panic!("Invalid header value for {k:?}: {str_val:?}"));
+                (key, val)
             })
             .collect()
     }
 }
 
 impl HttpTransport for ReqwestTransport {
-    async fn get<H: Serialize + 'static>(
-        &self,
-        url: &str,
-        headers: H,
-        query: &str,
-    ) -> Result<String, RestError> {
-        let url = format!("{}?{}", url, query);
-        let builder = self
-            .client
-            .request(Method::GET, url)
-            .headers(Self::convert_to_header_map(headers));
-        self.send(builder).await
+    async fn get<H: Serialize + 'static>(&self, url: &str, headers: H) -> Result<String> {
+        let header_map = Self::convert_to_header_map(headers);
+
+        let builder = self.client.request(Method::GET, url).headers(header_map);
+        let response = self.send(builder).await;
+
+        response
     }
 
     async fn post<H: Serialize + 'static>(
@@ -121,7 +112,7 @@ impl HttpTransport for ReqwestTransport {
         content_type: ContentType,
         headers: H,
         body: &str,
-    ) -> Result<String, RestError> {
+    ) -> Result<String> {
         let mut header_map = Self::convert_to_header_map(headers);
 
         let content_type_value = match content_type {
@@ -132,9 +123,6 @@ impl HttpTransport for ReqwestTransport {
         };
         header_map.insert(CONTENT_TYPE, content_type_value);
 
-        println!("URL: {:#?}", url);
-        println!("Headers: {:#?}", header_map);
-
         let builder = self
             .client
             .request(Method::POST, url)
@@ -142,22 +130,7 @@ impl HttpTransport for ReqwestTransport {
             .body(body.to_string());
         let result = self.send(builder).await;
 
-        println!("Response: {:#?}", result);
         result
-    }
-
-    async fn delete<H: Serialize + 'static, Q: Serialize + 'static>(
-        &self,
-        url: &str,
-        headers: H,
-        query: Q,
-    ) -> Result<String, RestError> {
-        let builder = self
-            .client
-            .request(Method::DELETE, url)
-            .headers(Self::convert_to_header_map(headers))
-            .query(&query);
-        self.send(builder).await
     }
 }
 
@@ -168,13 +141,26 @@ impl HttpTransport for ReqwestTransport {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::exchanges::network::rest::rest_http::ContentType::{Json, UrlEncoded};
     use std::collections::HashMap;
-    use wiremock::matchers::{body_string, header, method, path, query_param};
+    use wiremock::matchers::{body_string, header, method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
-
     // ------------------------------------------------------------------
     // Helpers
     // ------------------------------------------------------------------
+
+    const GET: &str = "GET";
+    const POST: &str = "POST";
+
+    const DUMMY_PATH: &str = "/dummy_path";
+    const DUMMY_BODY: &str = r#"{"symbol":"BTCUSDT","qty":1}"#;
+    const DUMMY_RESPONSE: &str = r#"{"id":"1"}"#;
+    const DUMMY_ERROR_MESSAGE: &str = "dummy error!";
+
+    const DUMMY_HEADER_KEY_1: &str = "dummy-header-key-1";
+    const DUMMY_HEADER_VALUE_1: &str = "dummy-header-value-1";
+    const DUMMY_HEADER_KEY_2: &str = "dummy-header-key-2";
+    const DUMMY_HEADER_VALUE_2: &str = "dummy-header-value-2";
 
     async fn setup() -> (MockServer, ReqwestTransport) {
         let server = MockServer::start().await;
@@ -194,87 +180,114 @@ mod tests {
     async fn get_returns_response_body() {
         let (server, transport) = setup().await;
 
-        Mock::given(method("GET"))
-            .and(path("/ping"))
-            .respond_with(ResponseTemplate::new(200).set_body_string(r#"{"pong":true}"#))
+        Mock::given(method(GET))
+            .and(path(DUMMY_PATH))
+            .respond_with(ResponseTemplate::new(200).set_body_string(DUMMY_RESPONSE))
             .expect(1)
             .mount(&server)
             .await;
 
         let body = transport
-            .get(&url(&server, "/ping"), HashMap::<String, String>::new(), "")
+            .get(&url(&server, DUMMY_PATH), HashMap::<String, String>::new())
             .await
             .unwrap();
 
-        assert_eq!(body, r#"{"pong":true}"#);
+        assert_eq!(body, DUMMY_RESPONSE);
     }
 
     #[tokio::test]
-    async fn get_sends_query_params() {
+    async fn get_multiple_custom_headers_are_all_sent() {
         let (server, transport) = setup().await;
 
-        // Fix: query string must match what's actually passed, and .expect(1)
-        // ensures the mock was hit (i.e. the params were actually sent).
-        Mock::given(method("GET"))
-            .and(path("/search"))
-            .and(query_param("symbol", "BTCUSDT"))
-            .and(query_param("limit", "10"))
-            .respond_with(ResponseTemplate::new(200).set_body_string("[]"))
+        Mock::given(method(GET))
+            .and(path(DUMMY_PATH))
+            .and(header(DUMMY_HEADER_KEY_1, DUMMY_HEADER_VALUE_1))
+            .and(header(DUMMY_HEADER_KEY_2, DUMMY_HEADER_VALUE_2))
+            .respond_with(ResponseTemplate::new(200).set_body_string(DUMMY_RESPONSE))
             .expect(1)
             .mount(&server)
             .await;
 
-        let query = "symbol=BTCUSDT&limit=10";
-        let body = transport
-            .get(
-                &url(&server, "/search"),
-                HashMap::<String, String>::new(),
-                query,
-            )
+        let headers = HashMap::from([
+            (DUMMY_HEADER_KEY_1, DUMMY_HEADER_VALUE_1),
+            (DUMMY_HEADER_KEY_2, DUMMY_HEADER_VALUE_2),
+        ]);
+        transport
+            .get(&url(&server, DUMMY_PATH), headers)
             .await
             .unwrap();
-
-        assert_eq!(body, "[]");
-        // MockServer::verify() is called automatically on drop, failing the
-        // test if the .expect(1) was not satisfied.
     }
 
     #[tokio::test]
-    async fn get_sends_extra_headers() {
+    async fn get_non_2xx_yields_http_status_error() {
         let (server, transport) = setup().await;
 
-        Mock::given(method("GET"))
-            .and(path("/secure"))
-            .and(header("x-api-key", "secret"))
-            .respond_with(ResponseTemplate::new(200).set_body_string("ok"))
+        Mock::given(method(GET))
+            .and(path(DUMMY_PATH))
+            .respond_with(ResponseTemplate::new(429).set_body_string(DUMMY_ERROR_MESSAGE))
             .expect(1)
             .mount(&server)
             .await;
 
-        let headers = HashMap::from([("x-api-key".to_string(), "secret".to_string())]);
-
-        let body = transport
-            .get(&url(&server, "/secure"), headers, "")
+        let err = transport
+            .get(&url(&server, DUMMY_PATH), HashMap::<String, String>::new())
             .await
-            .unwrap();
+            .unwrap_err();
 
-        assert_eq!(body, "ok");
+        let msg = format!("{err}");
+        assert!(msg.contains("429"), "Expected 429 in error, got: {msg}");
+        assert!(
+            msg.contains(DUMMY_ERROR_MESSAGE),
+            "Expected '{DUMMY_ERROR_MESSAGE}' in error, got: {msg}"
+        );
     }
 
     #[tokio::test]
-    async fn get_empty_query_string_does_not_append_junk() {
-        // Regression: passing "" should produce "/ping?" not "/ping?garbage".
+    async fn get_network_error_on_unreachable_host() {
+        let transport = ReqwestTransport::new().unwrap();
+
+        let err = transport
+            .get("http://127.0.0.1:1/nope", HashMap::<String, String>::new())
+            .await
+            .unwrap_err();
+
+        let expected_msg = "error sending request for url (http://127.0.0.1:1/nope)";
+        let msg = format!("{err}");
+        assert!(
+            msg.contains(expected_msg),
+            "Expected [{expected_msg}] in error, got: [{msg}]"
+        );
+    }
+
+    #[tokio::test]
+    #[should_panic(expected = "Headers should not specify content-type but did")]
+    async fn get_content_type_overrides_any_header_passed_in() {
         let (server, transport) = setup().await;
 
-        Mock::given(method("GET"))
-            .and(path("/ping"))
-            .respond_with(ResponseTemplate::new(200).set_body_string("ok"))
+        let headers = HashMap::from([(
+            "content-type".to_string(),
+            "application/x-www-form-urlencoded".to_string(),
+        )]);
+        transport
+            .get(&url(&server, DUMMY_PATH), headers)
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn get_numeric_header_value_is_sent_correctly() {
+        let (server, transport) = setup().await;
+
+        Mock::given(method(GET))
+            .and(path(DUMMY_PATH))
+            .and(header("x-request-id", "42"))
+            .respond_with(ResponseTemplate::new(200).set_body_string(DUMMY_RESPONSE))
             .expect(1)
             .mount(&server)
             .await;
 
         transport
-            .get(&url(&server, "/ping"), HashMap::<String, String>::new(), "")
+            .get(&url(&server, DUMMY_PATH), NumericHeaders { request_id: 42 })
             .await
             .unwrap();
     }
@@ -285,292 +298,179 @@ mod tests {
 
     #[tokio::test]
     async fn post_sends_json_body_and_content_type() {
-        let (server, transport) = setup().await;
-
-        let body = r#"{"symbol":"BTCUSDT","qty":1}"#;
-
-        Mock::given(method("POST"))
-            .and(path("/order"))
-            .and(header("content-type", "application/json"))
-            .and(body_string(body))
-            .respond_with(ResponseTemplate::new(200).set_body_string(r#"{"id":"99"}"#))
-            .expect(1)
-            .mount(&server)
-            .await;
-
-        let response = transport
-            .post(
-                &url(&server, "/order"),
-                ContentType::Json,
-                HashMap::<String, String>::new(),
-                body,
-            )
-            .await
-            .unwrap();
-
-        assert_eq!(response, r#"{"id":"99"}"#);
+        post_sends_body_and_content_type(Json).await;
     }
 
     #[tokio::test]
     async fn post_sends_url_encoded_body_and_content_type() {
+        post_sends_body_and_content_type(UrlEncoded).await;
+    }
+
+    async fn post_sends_body_and_content_type(content_type: ContentType) {
         let (server, transport) = setup().await;
 
-        // Fix: body passed to transport must match what the mock expects.
-        let body = "symbol=BTCUSDT&qty=1";
+        let content_type_str = match content_type {
+            Json => "application/json",
+            UrlEncoded => "application/x-www-form-urlencoded",
+        };
 
-        Mock::given(method("POST"))
-            .and(path("/order"))
-            .and(header("content-type", "application/x-www-form-urlencoded"))
-            .and(body_string(body))
-            .respond_with(ResponseTemplate::new(200).set_body_string(r#"{"id":"99"}"#))
+        Mock::given(method(POST))
+            .and(path(DUMMY_PATH))
+            .and(header("content-type", content_type_str))
+            .and(body_string(DUMMY_BODY))
+            .respond_with(ResponseTemplate::new(200).set_body_string(DUMMY_RESPONSE))
             .expect(1)
             .mount(&server)
             .await;
 
         let response = transport
             .post(
-                &url(&server, "/order"),
-                ContentType::UrlEncoded,
+                &url(&server, DUMMY_PATH),
+                content_type,
                 HashMap::<String, String>::new(),
-                body,
+                DUMMY_BODY,
             )
             .await
             .unwrap();
 
-        assert_eq!(response, r#"{"id":"99"}"#);
+        assert_eq!(response, DUMMY_RESPONSE);
     }
 
     #[tokio::test]
     async fn post_sends_extra_headers() {
         let (server, transport) = setup().await;
 
-        Mock::given(method("POST"))
-            .and(path("/order"))
-            .and(header("x-api-key", "secret"))
+        Mock::given(method(POST))
+            .and(path(DUMMY_PATH))
+            .and(header(DUMMY_HEADER_KEY_1, DUMMY_HEADER_VALUE_1))
+            .and(header(DUMMY_HEADER_KEY_2, DUMMY_HEADER_VALUE_2))
             .and(header("content-type", "application/json"))
-            .respond_with(ResponseTemplate::new(200).set_body_string(r#"{"id":"1"}"#))
+            .and(body_string(DUMMY_BODY))
+            .respond_with(ResponseTemplate::new(200).set_body_string(DUMMY_RESPONSE))
             .expect(1)
             .mount(&server)
             .await;
 
-        let headers = HashMap::from([("x-api-key".to_string(), "secret".to_string())]);
-
+        let headers = HashMap::from([
+            (DUMMY_HEADER_KEY_1, DUMMY_HEADER_VALUE_1),
+            (DUMMY_HEADER_KEY_2, DUMMY_HEADER_VALUE_2),
+        ]);
         transport
-            .post(&url(&server, "/order"), ContentType::Json, headers, "")
+            .post(&url(&server, DUMMY_PATH), Json, headers, DUMMY_BODY)
             .await
             .unwrap();
     }
 
-    // ------------------------------------------------------------------
-    // DELETE
-    // ------------------------------------------------------------------
-
     #[tokio::test]
-    async fn delete_sends_query_params() {
+    async fn post_sends_empty_body() {
         let (server, transport) = setup().await;
 
-        Mock::given(method("DELETE"))
-            .and(path("/order"))
-            .and(query_param("id", "42"))
-            .respond_with(ResponseTemplate::new(200).set_body_string("deleted"))
+        Mock::given(method(POST))
+            .and(path(DUMMY_PATH))
+            .and(header("content-type", "application/json"))
+            .respond_with(ResponseTemplate::new(200).set_body_string(DUMMY_RESPONSE))
             .expect(1)
             .mount(&server)
             .await;
-
-        let query = HashMap::from([("id".to_string(), "42".to_string())]);
-
-        let body = transport
-            .delete(
-                &url(&server, "/order"),
-                HashMap::<String, String>::new(),
-                query,
-            )
-            .await
-            .unwrap();
-
-        assert_eq!(body, "deleted");
-    }
-
-    #[tokio::test]
-    async fn delete_sends_extra_headers() {
-        let (server, transport) = setup().await;
-
-        Mock::given(method("DELETE"))
-            .and(path("/order"))
-            .and(header("x-api-key", "secret"))
-            .respond_with(ResponseTemplate::new(200).set_body_string("deleted"))
-            .expect(1)
-            .mount(&server)
-            .await;
-
-        let headers = HashMap::from([("x-api-key".to_string(), "secret".to_string())]);
 
         transport
-            .delete(
-                &url(&server, "/order"),
-                headers,
+            .post(
+                &url(&server, DUMMY_PATH),
+                Json,
                 HashMap::<String, String>::new(),
+                "",
             )
             .await
             .unwrap();
     }
-
-    // ------------------------------------------------------------------
-    // Error handling
-    // ------------------------------------------------------------------
 
     #[tokio::test]
     async fn non_2xx_yields_http_status_error() {
         let (server, transport) = setup().await;
 
-        Mock::given(method("POST"))
-            .and(path("/order"))
-            .respond_with(ResponseTemplate::new(429).set_body_string("rate limited"))
+        Mock::given(method(POST))
+            .and(path(DUMMY_PATH))
+            .respond_with(ResponseTemplate::new(429).set_body_string(DUMMY_ERROR_MESSAGE))
             .expect(1)
             .mount(&server)
             .await;
 
         let err = transport
             .post(
-                &url(&server, "/order"),
-                ContentType::Json,
+                &url(&server, DUMMY_PATH),
+                Json,
                 HashMap::<String, String>::new(),
                 "",
             )
             .await
             .unwrap_err();
 
-        match err {
-            RestError::HttpStatus { status, body } => {
-                assert_eq!(status, 429);
-                assert_eq!(body, "rate limited");
-            }
-            other => panic!("expected HttpStatus, got: {other:?}"),
-        }
+        let msg = format!("{err}");
+        assert!(msg.contains("429"), "Expected 429 in error, got: {msg}");
+        assert!(
+            msg.contains(DUMMY_ERROR_MESSAGE),
+            "Expected '{DUMMY_ERROR_MESSAGE}' in error, got: {msg}"
+        );
     }
 
     #[tokio::test]
-    async fn get_non_2xx_yields_http_status_error() {
-        let (server, transport) = setup().await;
-
-        Mock::given(method("GET"))
-            .and(path("/ping"))
-            .respond_with(ResponseTemplate::new(401).set_body_string("unauthorized"))
-            .expect(1)
-            .mount(&server)
-            .await;
-
-        let err = transport
-            .get(&url(&server, "/ping"), HashMap::<String, String>::new(), "")
-            .await
-            .unwrap_err();
-
-        match err {
-            RestError::HttpStatus { status, body } => {
-                assert_eq!(status, 401);
-                assert_eq!(body, "unauthorized");
-            }
-            other => panic!("expected HttpStatus, got: {other:?}"),
-        }
-    }
-
-    #[tokio::test]
-    async fn delete_non_2xx_yields_http_status_error() {
-        let (server, transport) = setup().await;
-
-        Mock::given(method("DELETE"))
-            .and(path("/order"))
-            .respond_with(ResponseTemplate::new(404).set_body_string("not found"))
-            .expect(1)
-            .mount(&server)
-            .await;
-
-        let err = transport
-            .delete(
-                &url(&server, "/order"),
-                HashMap::<String, String>::new(),
-                HashMap::<String, String>::new(),
-            )
-            .await
-            .unwrap_err();
-
-        match err {
-            RestError::HttpStatus { status, body } => {
-                assert_eq!(status, 404);
-                assert_eq!(body, "not found");
-            }
-            other => panic!("expected HttpStatus, got: {other:?}"),
-        }
-    }
-
-    #[tokio::test]
-    async fn network_error_on_unreachable_host() {
+    async fn post_network_error_on_unreachable_host() {
         let transport = ReqwestTransport::new().unwrap();
 
-        // Port 1 is conventionally not bound to anything
         let err = transport
-            .get(
-                "http://127.0.0.1:1/nope",
-                HashMap::<String, String>::new(),
-                "",
-            )
+            .get("http://127.0.0.1:1/nope", HashMap::<String, String>::new())
             .await
             .unwrap_err();
 
-        assert!(matches!(err, RestError::Network(_)));
-    }
-
-    // ------------------------------------------------------------------
-    // convert_to_header_map (unit tests for private helper via integration)
-    // ------------------------------------------------------------------
-
-    #[tokio::test]
-    async fn multiple_custom_headers_are_all_sent() {
-        let (server, transport) = setup().await;
-
-        Mock::given(method("GET"))
-            .and(path("/multi"))
-            .and(header("x-api-key", "key123"))
-            .and(header("x-request-id", "req-abc"))
-            .respond_with(ResponseTemplate::new(200).set_body_string("ok"))
-            .expect(1)
-            .mount(&server)
-            .await;
-
-        let headers = HashMap::from([
-            ("x-api-key".to_string(), "key123".to_string()),
-            ("x-request-id".to_string(), "req-abc".to_string()),
-        ]);
-
-        transport
-            .get(&url(&server, "/multi"), headers, "")
-            .await
-            .unwrap();
+        let expected_msg = "error sending request for url (http://127.0.0.1:1/nope)";
+        let msg = format!("{err}");
+        assert!(
+            msg.contains(expected_msg),
+            "Expected [{expected_msg}] in error, got: [{msg}]"
+        );
     }
 
     #[tokio::test]
+    #[should_panic(expected = "Headers should not specify content-type but did")]
     async fn post_content_type_overrides_any_header_passed_in() {
-        // If the caller passes content-type in the header map AND a ContentType
-        // enum, the enum value must win (it is inserted last via header_map.insert).
         let (server, transport) = setup().await;
 
-        Mock::given(method("POST"))
-            .and(path("/order"))
-            .and(header("content-type", "application/json"))
-            .respond_with(ResponseTemplate::new(200).set_body_string("ok"))
-            .expect(1)
-            .mount(&server)
-            .await;
-
-        // Pass url-encoded in the header map but Json via the enum.
         let headers = HashMap::from([(
             "content-type".to_string(),
             "application/x-www-form-urlencoded".to_string(),
         )]);
-
         transport
-            .post(&url(&server, "/order"), ContentType::Json, headers, "")
+            .post(&url(&server, DUMMY_PATH), Json, headers, "")
             .await
             .unwrap();
+    }
+
+    #[tokio::test]
+    async fn post_numeric_header_value_is_sent_correctly() {
+        let (server, transport) = setup().await;
+
+        Mock::given(method(POST))
+            .and(path(DUMMY_PATH))
+            .and(header("x-request-id", "42"))
+            .respond_with(ResponseTemplate::new(200).set_body_string(DUMMY_RESPONSE))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        transport
+            .post(
+                &url(&server, DUMMY_PATH),
+                Json,
+                NumericHeaders { request_id: 42 },
+                "",
+            )
+            .await
+            .unwrap();
+    }
+
+    #[derive(Serialize)]
+    struct NumericHeaders {
+        #[serde(rename = "x-request-id")]
+        request_id: u64,
     }
 }
