@@ -4,34 +4,31 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+anyhow = "1.0"
+base64 = "0.22"
 bytes = "1.11"
 chrono = "0.4"
 dashmap = "6.1"
+dotenvy = "0.15"
 futures-util = "0.3"
 hex = "0.4"
-hmac = "0.12"
-paste = "1.0"
+hmac = "0.13"
 prost = "0.14"
+reqwest = { version = "0.13", features = ["blocking", "json", "query"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
-serde_with = "3.16"
-sha2 = "0.10"
+serde_urlencoded = "0.7"
+sha2 = "0.11"
+thiserror = "2.0"
 tokio = { version = "1.48", features = ["full"] }
-tokio-tungstenite = { version = "0.29.0", features = ["native-tls"] }
+tokio-tungstenite = { version = "0.29", features = ["native-tls"] }
 tracing = "0.1"
-tungstenite = "0.29.0"
-reqwest = { version = "0.13", features = ["blocking", "json", "query"] }
-async-trait = "0.1.89"
-thiserror = "2.0.17"
-anyhow = "1.0.100"
-uuid = { version = "1.23.0", features = ["v4"] }
-dotenvy = "0.15.7"
-serde_urlencoded = "0.7.1"
-http = "1.4.0"
+tungstenite = "0.29"
+uuid = { version = "1.23", features = ["v4"] }
 
 [dev-dependencies]
-mockall = "0.14.0"
-wiremock = "0.6.5"
+mockall = "0.14"
+wiremock = "0.6"
 
 [build-dependencies]
-prost-build = "0.14.1"
+prost-build = "0.14"
