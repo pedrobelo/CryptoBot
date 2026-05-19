@@ -28,6 +28,7 @@ pub trait HttpTransport {
 // ContentType
 // -------------------------------------------------------------------------------------------------
 
+#[derive(PartialEq)]
 pub enum ContentType {
     Json,
     UrlEncoded,
