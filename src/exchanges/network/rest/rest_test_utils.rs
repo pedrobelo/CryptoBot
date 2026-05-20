@@ -1,16 +1,19 @@
 use crate::exchanges::network::rest::rest_http::{ContentType, MockHttpTransport};
 use serde::Serialize;
+use std::fmt::Debug;
 
-pub fn mock_get<H: PartialEq + Serialize + Send + 'static>(
+pub fn mock_get<H: PartialEq + Serialize + Send + 'static + Debug>(
     expected_url: String,
     expected_headers: H,
     response: String,
 ) -> MockHttpTransport {
-    let expected_url = expected_url.to_string();
     let mut mock = MockHttpTransport::new();
     mock.expect_get()
         .withf(move |actual_url, actual_headers| {
-            actual_url == expected_url && actual_headers == &expected_headers
+            assert_eq!(actual_url, expected_url);
+            assert_eq!(actual_headers, &expected_headers);
+
+            true
         })
         .returning(move |_, _: H| Ok(response.clone()));
     mock
@@ -37,22 +40,29 @@ pub fn mock_get_bad_json<H: Serialize + 'static>() -> MockHttpTransport {
     mock
 }
 
-pub fn mock_post<H: PartialEq + Serialize + Send + 'static>(
+pub fn mock_post<H: PartialEq + Serialize + Send + 'static + Debug>(
     expected_url: String,
     expected_content_type: ContentType,
     expected_headers: H,
     expected_body: String,
     response: String,
 ) -> MockHttpTransport {
-    let expected_url = expected_url.to_string();
     let mut mock = MockHttpTransport::new();
     mock.expect_post()
         .withf(
             move |actual_url, actual_content_type, actual_headers, actual_body| {
-                actual_url == expected_url
-                    && actual_content_type == &expected_content_type
-                    && actual_headers == &expected_headers
-                    && actual_body == expected_body
+                assert_eq!(actual_url, expected_url);
+                assert_eq!(actual_content_type, &expected_content_type);
+                assert_eq!(actual_headers, &expected_headers);
+                assert_eq!(
+                    actual_body,
+                    expected_body
+                        .chars()
+                        .filter(|c| !c.is_whitespace())
+                        .collect::<String>()
+                );
+
+                true
             },
         )
         .returning(move |_, _, _: H, _| Ok(response.clone()));

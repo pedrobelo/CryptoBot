@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 pub const KUCOIN_BASE_URL: &str = "https://api.kucoin.com";
 
 impl<T: HttpTransport> RestClient<T> {
-    async fn signed_get<Q: Serialize, R: for<'de> Deserialize<'de>>(
+    pub(super) async fn signed_get<Q: Serialize, R: for<'de> Deserialize<'de>>(
         &self,
         path: &str,
         query: &Q,
@@ -30,7 +30,7 @@ impl<T: HttpTransport> RestClient<T> {
         Ok(serde_json::from_str(&response)?)
     }
 
-    async fn signed_post<B: Serialize, R: for<'de> Deserialize<'de>>(
+    pub(super) async fn signed_post<B: Serialize, R: for<'de> Deserialize<'de>>(
         &self,
         path: &str,
         body: &B,
@@ -48,7 +48,12 @@ impl<T: HttpTransport> RestClient<T> {
         Ok(serde_json::from_str(&response)?)
     }
 
-    fn auth_headers(&self, method: &str, endpoint: &str, body: &str) -> KucoinAuthHeaders {
+    pub(super) fn auth_headers(
+        &self,
+        method: &str,
+        endpoint: &str,
+        body: &str,
+    ) -> KucoinAuthHeaders {
         let timestamp = get_timestamp();
         let prehash = format!("{}{}{}{}", timestamp, method.to_uppercase(), endpoint, body);
 
@@ -66,15 +71,44 @@ impl<T: HttpTransport> RestClient<T> {
 }
 
 #[derive(Debug, Serialize)]
-struct KucoinAuthHeaders {
+pub struct KucoinAuthHeaders {
     #[serde(rename = "KC-API-KEY")]
-    kc_api_key: String,
+    pub(super) kc_api_key: String,
     #[serde(rename = "KC-API-SIGN")]
-    kc_api_sign: String,
+    pub(super) kc_api_sign: String,
     #[serde(rename = "KC-API-TIMESTAMP")]
-    kc_api_timestamp: u64,
+    pub(super) kc_api_timestamp: u64,
     #[serde(rename = "KC-API-PASSPHRASE")]
-    kc_api_passphrase: String,
+    pub(super) kc_api_passphrase: String,
     #[serde(rename = "KC-API-KEY-VERSION")]
-    kc_api_key_version: u64,
+    pub(super) kc_api_key_version: u64,
+}
+
+impl PartialEq for KucoinAuthHeaders {
+    // todo: figure a way to compare the signature
+    fn eq(&self, other: &Self) -> bool {
+        self.kc_api_key == other.kc_api_key
+            && self.kc_api_passphrase == other.kc_api_passphrase
+            && self.kc_api_key_version == other.kc_api_key_version
+            && self.kc_api_timestamp.abs_diff(other.kc_api_timestamp) <= 5
+        // signature ignored
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub(super) struct KucoinResponse<T> {
+    pub(super) data: T,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(super) enum OrderSide {
+    Buy,
+    Sell,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(super) enum OrderType {
+    Market,
 }
