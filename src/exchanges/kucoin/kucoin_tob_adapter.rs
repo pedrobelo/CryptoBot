@@ -1,6 +1,6 @@
 use crate::exchanges::exchange_adapter::WsAdapter2;
 use crate::exchanges::exchange_error2::ExchangeError2;
-use crate::exchanges::kucoin::kucoin_rest_client::KucoinRestClient;
+use crate::exchanges::kucoin::rest_client::RestClient;
 use crate::exchanges::network::rest::rest_http::HttpTransport;
 use crate::exchanges::network::types::WsMessage;
 use crate::exchanges::types::{OrderLevel, TopOfBook, TradingPair};
@@ -14,7 +14,7 @@ use tracing::warn;
 pub struct KucoinTobAdapter<T: HttpTransport> {
     top_of_books: Arc<DashMap<TradingPair, TopOfBook>>,
     pairs_converter: PairsConverter,
-    rest_client: KucoinRestClient<T>,
+    rest_client: RestClient<T>,
 }
 
 #[allow(dead_code)]
@@ -22,7 +22,7 @@ impl<T: HttpTransport> KucoinTobAdapter<T> {
     pub fn new(
         top_of_books: Arc<DashMap<TradingPair, TopOfBook>>,
         pairs_converter: PairsConverter,
-        rest_client: KucoinRestClient<T>,
+        rest_client: RestClient<T>,
     ) -> KucoinTobAdapter<T> {
         Self {
             top_of_books,
@@ -192,7 +192,7 @@ mod tests {
         let kucoin_tob_adapter = KucoinTobAdapter::new(
             top_of_books.clone(),
             pairs_converter.clone(),
-            KucoinRestClient::new(
+            RestClient::new(
                 "".to_string(),
                 "".to_string(),
                 "".to_string(),

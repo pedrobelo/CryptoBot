@@ -1,4 +1,3 @@
-use crate::exchanges::kucoin::kucoin_rest_client::InstanceServer;
 use crate::exchanges::kucoin::rest_client::common::KUCOIN_BASE_URL;
 use crate::exchanges::kucoin::rest_client::RestClient;
 use crate::exchanges::network::rest::rest_http::{ContentType, HttpTransport};
@@ -47,6 +46,16 @@ pub struct PublicTokenResponse {
 pub struct PublicTokenData {
     pub token: String,
     pub instance_servers: Vec<InstanceServer>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InstanceServer {
+    pub endpoint: String,
+    pub encrypt: bool,
+    pub protocol: String,
+    pub ping_interval: u64,
+    pub ping_timeout: u64,
 }
 
 #[cfg(test)]
