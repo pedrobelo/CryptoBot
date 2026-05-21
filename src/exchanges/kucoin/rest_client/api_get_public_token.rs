@@ -52,13 +52,12 @@ pub struct PublicTokenData {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::exchanges::kucoin::rest_client::test_utils::make_client;
     use crate::exchanges::network::rest::rest_http::ContentType::Json;
     use crate::exchanges::network::rest::rest_http::MockHttpTransport;
     use crate::exchanges::network::rest::rest_test_utils::{
         mock_post, mock_post_bad_json, mock_post_blind_return, mock_post_error,
     };
-    use crate::exchanges::types::TradingPair;
-    use crate::exchanges::utils::pairs_converter::PairsConverter;
 
     #[tokio::test]
     async fn get_public_token_single_instance_returns_token_and_endpoint() {
@@ -120,16 +119,6 @@ mod tests {
         let mock = mock_post_bad_json::<HashMap<String, String>>();
         let err = make_client(mock).get_public_token().await.unwrap_err();
         assert_eq!(err.to_string(), "expected value at line 1 column 1");
-    }
-
-    fn make_client(mock: MockHttpTransport) -> RestClient<MockHttpTransport> {
-        RestClient::new(
-            "key".to_string(),
-            "secret".to_string(),
-            "passphrase".to_string(),
-            PairsConverter::new(&*vec![TradingPair::new("BTC", "USDT")], "-"),
-            mock,
-        )
     }
 
     fn setup_post_proper_response(instance_server_count: u16) -> MockHttpTransport {

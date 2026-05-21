@@ -100,14 +100,14 @@ pub(super) struct KucoinResponse<T> {
     pub(super) data: T,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "lowercase")]
 pub(super) enum OrderSide {
     Buy,
     Sell,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "lowercase")]
 pub(super) enum OrderType {
     Market,
