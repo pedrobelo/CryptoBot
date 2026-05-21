@@ -19,6 +19,20 @@ pub fn mock_get<H: PartialEq + Serialize + Send + 'static + Debug>(
     mock
 }
 
+pub fn mock_get_custom_matcher<H: PartialEq + Serialize + Send + 'static + Debug, F>(
+    matcher: F,
+    response: String,
+) -> MockHttpTransport
+where
+    F: Fn(&str, &H) -> bool + Send + 'static,
+{
+    let mut mock = MockHttpTransport::new();
+    mock.expect_get()
+        .withf(move |actual_url, actual_headers| matcher(actual_url, actual_headers))
+        .returning(move |_, _: H| Ok(response.clone()));
+    mock
+}
+
 pub fn mock_get_blind_return<H: Serialize + 'static>(response: String) -> MockHttpTransport {
     let mut mock = MockHttpTransport::new();
     mock.expect_get()
@@ -63,6 +77,24 @@ pub fn mock_post<H: PartialEq + Serialize + Send + 'static + Debug>(
                 );
 
                 true
+            },
+        )
+        .returning(move |_, _, _: H, _| Ok(response.clone()));
+    mock
+}
+
+pub fn mock_post_custom_matcher<H: PartialEq + Serialize + Send + 'static + Debug, F>(
+    matcher: F,
+    response: String,
+) -> MockHttpTransport
+where
+    F: Fn(&str, &ContentType, &H, &str) -> bool + Send + 'static,
+{
+    let mut mock = MockHttpTransport::new();
+    mock.expect_post()
+        .withf(
+            move |actual_url, actual_content_type, actual_headers, actual_body| {
+                matcher(actual_url, actual_content_type, actual_headers, actual_body)
             },
         )
         .returning(move |_, _, _: H, _| Ok(response.clone()));

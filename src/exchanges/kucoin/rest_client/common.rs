@@ -4,6 +4,8 @@ use crate::exchanges::utils::rest_utils::{get_timestamp, hmac_sha256_base64};
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
+// todo: add tests
+
 pub const KUCOIN_BASE_URL: &str = "https://api.kucoin.com";
 
 impl<T: HttpTransport> RestClient<T> {
