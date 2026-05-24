@@ -34,9 +34,9 @@ pub async fn listen_to_ws<A: WsAdapter2>(adapter: A) {
 mod tests {
     use super::*;
     use crate::exchanges::exchange_adapter::MockWsAdapter2;
-    use crate::exchanges::exchange_error2::ExchangeError2;
     use crate::exchanges::network::types::WsMessage;
     use crate::exchanges::network::websockets::test_utils::test_utils::WebSocketServer;
+    use anyhow::bail;
     use mockall::predicate::eq;
     use std::time::Duration;
     use tokio::time::sleep;
@@ -65,7 +65,7 @@ mod tests {
         adapter
             .expect_generate_subscription_message()
             .times(n)
-            .returning(|| Ok(DUMMY_SUBSCRIPTION.to_string()));
+            .returning(|| Ok(Some(DUMMY_SUBSCRIPTION.to_string())));
 
         adapter
     }
@@ -97,7 +97,7 @@ mod tests {
         adapter
             .expect_handle_message()
             .once()
-            .returning(|_| Err(ExchangeError2::MissingSubscriptionMessage));
+            .returning(|_| bail!("Some dummy error"));
         adapter
             .expect_handle_message()
             .once()

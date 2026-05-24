@@ -1,19 +1,49 @@
-use crate::exchanges::exchange_error2::ExchangeError2;
 use crate::exchanges::network::types::WsMessage;
 use crate::exchanges::network::websockets::connection::Connection;
-use crate::exchanges::network::websockets::types::WebsocketError;
-use crate::exchanges::network::websockets::types::WebsocketError::{
-    ClosedByRemote, Timeout, UnexpectedMessage,
+use crate::exchanges::network::websockets::transport_layer::WebsocketError::{
+    ClosedByRemote, TimeoutError, UnexpectedMessageError,
 };
+use anyhow::Result;
 use bytes::Bytes;
 use futures_util::{SinkExt, StreamExt};
 use std::future::Future;
 use std::time::Duration;
+use thiserror::Error;
 use tokio::net::TcpStream;
 use tokio::time::{interval_at, sleep, Instant};
 use tokio_tungstenite::{connect_async, MaybeTlsStream, WebSocketStream};
 use tracing::warn;
 use tungstenite::Message;
+
+#[derive(Debug, Error)]
+pub enum WebsocketError {
+    #[error("websocket connection error: {0}")]
+    ConnectionError(#[source] tungstenite::Error),
+
+    #[error("timeout")]
+    TimeoutError,
+
+    #[error("closed by remote")]
+    ClosedByRemote,
+
+    #[error("websocket connection error: {0}")]
+    UnexpectedMessageError(String),
+
+    #[error("internal error: {0}")]
+    InternalError(#[source] anyhow::Error),
+}
+
+impl From<tungstenite::Error> for WebsocketError {
+    fn from(err: tungstenite::Error) -> WebsocketError {
+        WebsocketError::ConnectionError(err)
+    }
+}
+
+impl From<anyhow::Error> for WebsocketError {
+    fn from(e: anyhow::Error) -> Self {
+        WebsocketError::InternalError(e)
+    }
+}
 
 const PING_INTERVAL: Duration = Duration::from_secs(2);
 const TIMEOUT_INTERVAL: Duration = Duration::from_secs(5);
@@ -21,9 +51,9 @@ const TIMEOUT_INTERVAL: Duration = Duration::from_secs(5);
 pub struct TransportLayer<FUrl, FUrlFut, FInit, FInitFut>
 where
     FUrl: Fn() -> FUrlFut,
-    FUrlFut: Future<Output = Result<String, ExchangeError2>>,
+    FUrlFut: Future<Output = Result<String>>,
     FInit: Fn() -> FInitFut,
-    FInitFut: Future<Output = Result<String, ExchangeError2>>,
+    FInitFut: Future<Output = Result<Option<String>>>,
 {
     generate_url: FUrl,
     subscription_message: FInit,
@@ -34,9 +64,9 @@ where
 impl<FUrl, FUrlFut, FInit, FInitFut> TransportLayer<FUrl, FUrlFut, FInit, FInitFut>
 where
     FUrl: Fn() -> FUrlFut,
-    FUrlFut: Future<Output = Result<String, ExchangeError2>>,
+    FUrlFut: Future<Output = Result<String>>,
     FInit: Fn() -> FInitFut,
-    FInitFut: Future<Output = Result<String, ExchangeError2>>,
+    FInitFut: Future<Output = Result<Option<String>>>,
 {
     pub fn new(generate_url: FUrl, subscription_message: FInit) -> Self {
         Self {
@@ -67,12 +97,8 @@ where
         let url = (self.generate_url)().await?;
         let (mut ws_stream, _) = connect_async(url).await?;
 
-        match (self.subscription_message)().await {
-            Ok(msg) => {
-                ws_stream.send(Message::text(msg)).await?;
-            }
-            Err(ExchangeError2::MissingSubscriptionMessage) => {}
-            Err(e) => return Err(e.into()),
+        if let Some(subscription_message) = (self.subscription_message)().await? {
+            ws_stream.send(Message::text(subscription_message)).await?;
         }
 
         Ok(ws_stream)
@@ -85,7 +111,7 @@ where
                 // Send a periodic ping
                 _ = connection.ping_interval.tick() => connection.stream.send(Message::Ping(Bytes::new())).await?,
                 // Timeout if no message is received
-                _ = &mut connection.timeout => return Err(Timeout),
+                _ = &mut connection.timeout => return Err(TimeoutError),
                 // Read messages
                 maybe_msg = connection.stream.next() => {
                     let msg = maybe_msg.ok_or(ClosedByRemote)??;
@@ -108,7 +134,7 @@ where
                         }
                         other => {
                             warn!("Unexpected WebSocket message: {:?}", other);
-                            return Err(UnexpectedMessage(other));
+                            return Err(UnexpectedMessageError(other.to_string()));
                         }
                      }
                 }
@@ -157,9 +183,9 @@ mod tests {
             || async { Ok(url.clone()) },
             || async {
                 if with_subscription {
-                    Ok(DUMMY_SUBSCRIPTION.to_string())
+                    Ok(Some(DUMMY_SUBSCRIPTION.to_string()))
                 } else {
-                    Err(ExchangeError2::MissingSubscriptionMessage)
+                    Ok(None)
                 }
             },
         );
@@ -190,10 +216,8 @@ mod tests {
     #[tokio::test]
     async fn test_handle_ping_responds_with_pong() {
         let (url, mut server) = WebSocketServer::new().await;
-        let mut ws_connection = TransportLayer::new(
-            || async { Ok(url.clone()) },
-            || async { Err(ExchangeError2::MissingSubscriptionMessage) },
-        );
+        let mut ws_connection =
+            TransportLayer::new(|| async { Ok(url.clone()) }, || async { Ok(None) });
 
         server.send(Message::Ping(DUMMY_MESSAGE.into())).await;
 
@@ -207,10 +231,8 @@ mod tests {
     #[tokio::test]
     async fn test_sends_periodic_pings() {
         let (url, mut server) = WebSocketServer::new().await;
-        let mut ws_connection = TransportLayer::new(
-            || async { Ok(url.clone()) },
-            || async { Err(ExchangeError2::MissingSubscriptionMessage) },
-        );
+        let mut ws_connection =
+            TransportLayer::new(|| async { Ok(url.clone()) }, || async { Ok(None) });
 
         let _ = timeout(Duration::from_secs(3), ws_connection.next_message()).await;
 
@@ -220,10 +242,8 @@ mod tests {
     #[tokio::test]
     async fn test_close_message_returns_error() {
         let (url, mut server) = WebSocketServer::new().await;
-        let mut ws_connection = TransportLayer::new(
-            || async { Ok(url.clone()) },
-            || async { Err(ExchangeError2::MissingSubscriptionMessage) },
-        );
+        let mut ws_connection =
+            TransportLayer::new(|| async { Ok(url.clone()) }, || async { Ok(None) });
 
         server.send(Message::Close(None)).await;
 
@@ -246,10 +266,8 @@ mod tests {
             std::future::pending::<()>().await;
         });
 
-        let mut ws_connection = TransportLayer::new(
-            || async { Ok(url.clone()) },
-            || async { Err(ExchangeError2::MissingSubscriptionMessage) },
-        );
+        let mut ws_connection =
+            TransportLayer::new(|| async { Ok(url.clone()) }, || async { Ok(None) });
 
         assert!(matches!(
             ws_connection.next_message().await.unwrap_err(),
@@ -261,10 +279,8 @@ mod tests {
     async fn test_invalid_url_fails_connection() {
         let invalid_url = "not-a-valid-url".to_string();
 
-        let mut ws_connection = TransportLayer::new(
-            || async { Ok(invalid_url.clone()) },
-            || async { Err(ExchangeError2::MissingSubscriptionMessage) },
-        );
+        let mut ws_connection =
+            TransportLayer::new(|| async { Ok(invalid_url.clone()) }, || async { Ok(None) });
 
         assert!(ws_connection.next_message().await.is_err());
     }
@@ -272,10 +288,8 @@ mod tests {
     #[tokio::test]
     async fn test_pong_is_handled() {
         let (url, mut server) = WebSocketServer::new().await;
-        let mut ws_connection = TransportLayer::new(
-            || async { Ok(url.clone()) },
-            || async { Err(ExchangeError2::MissingSubscriptionMessage) },
-        );
+        let mut ws_connection =
+            TransportLayer::new(|| async { Ok(url.clone()) }, || async { Ok(None) });
 
         // Send a Pong followed by a Text message — Pong should be silently
         // ignored and next_message should return the subsequent Text message
@@ -302,7 +316,7 @@ mod tests {
                 let urls = urls.clone();
                 async move { Ok(urls.lock().unwrap().pop().unwrap()) }
             },
-            || async { Err(ExchangeError2::MissingSubscriptionMessage) },
+            || async { Ok(None) },
         );
 
         // First connection: server closes it
