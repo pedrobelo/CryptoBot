@@ -1,4 +1,3 @@
-use crate::exchanges::exchange_error2::ExchangeError2::SerdeUrlEncodedError;
 use crate::exchanges::mexc::rest_client::RestClient;
 use crate::exchanges::network::rest::rest_http::{ContentType, HttpTransport};
 use crate::exchanges::utils::rest_utils::hmac_sha256;
@@ -37,7 +36,7 @@ impl<T: HttpTransport> RestClient<T> {
     }
 
     fn sign<P: Serialize>(&self, params: &P) -> Result<String> {
-        let query = serde_urlencoded::to_string(params).map_err(SerdeUrlEncodedError)?;
+        let query = serde_urlencoded::to_string(params)?;
         println!("Sign query: {}", query);
         let signature = hmac_sha256(&query, &self.secret_key);
         println!("Sign signature: {}", signature);

@@ -1,8 +1,8 @@
-use crate::exchanges::exchange_error2::ExchangeError2;
 use crate::exchanges::kucoin::rest_client::common::{KucoinResponse, OrderSide, OrderType};
 use crate::exchanges::kucoin::rest_client::RestClient;
 use crate::exchanges::network::rest::rest_http::HttpTransport;
 use crate::exchanges::types::TradingPair;
+use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
 impl<T: HttpTransport> RestClient<T> {
@@ -11,7 +11,7 @@ impl<T: HttpTransport> RestClient<T> {
         trading_pair: TradingPair,
         quantity: f64,
         client_order_id: &str,
-    ) -> Result<String, ExchangeError2> {
+    ) -> Result<String> {
         let (side, abs_quantity) = if quantity > 0.0 {
             (OrderSide::Buy, quantity)
         } else {
@@ -107,7 +107,7 @@ mod tests {
             .place_order(TradingPair::new("BTC", "USDT"), 1.5, "cid-1")
             .await
             .unwrap_err();
-        assert_eq!(err.to_string(), "Any hot-related error: PostError");
+        assert_eq!(err.to_string(), "PostError");
     }
 
     #[tokio::test]
@@ -117,10 +117,7 @@ mod tests {
             .place_order(TradingPair::new("BTC", "USDT"), 1.5, "cid-1")
             .await
             .unwrap_err();
-        assert_eq!(
-            err.to_string(),
-            "Any hot-related error: expected value at line 1 column 1"
-        );
+        assert_eq!(err.to_string(), "expected value at line 1 column 1");
     }
 
     fn place_order_response(order_id: &str) -> String {
