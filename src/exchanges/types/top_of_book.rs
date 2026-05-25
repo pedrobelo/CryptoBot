@@ -5,14 +5,14 @@ use std::sync::Arc;
 use thiserror::Error;
 
 #[derive(Debug, Error)]
-pub enum TopOfBookError {
+pub enum AtomicTopOfBookError {
     #[error("write in progress")]
     WriteInProgress,
     #[error("snapshot was contended")]
     Contended,
 }
 
-struct TopOfBook {
+struct AtomicTopOfBook {
     seq: AtomicU64,
     bid_price: AtomicDecimal,
     bid_size: AtomicDecimal,
@@ -20,7 +20,7 @@ struct TopOfBook {
     ask_size: AtomicDecimal,
 }
 
-impl TopOfBook {
+impl AtomicTopOfBook {
     fn new() -> Self {
         Self {
             seq: AtomicU64::new(0),
@@ -32,7 +32,7 @@ impl TopOfBook {
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Default, Clone, PartialEq)]
 pub struct TopOfBookSnapshot {
     pub bid_price: Decimal,
     pub bid_size: Decimal,
@@ -42,16 +42,16 @@ pub struct TopOfBookSnapshot {
 
 // Not cloneable as we can't have several writers
 pub struct TopOfBookWriter {
-    inner: Arc<TopOfBook>,
+    inner: Arc<AtomicTopOfBook>,
 }
 
 #[derive(Clone)]
 pub struct TopOfBookReader {
-    inner: Arc<TopOfBook>,
+    inner: Arc<AtomicTopOfBook>,
 }
 
 pub fn create_top_of_book() -> (TopOfBookWriter, TopOfBookReader) {
-    let inner = Arc::new(TopOfBook::new());
+    let inner = Arc::new(AtomicTopOfBook::new());
     (
         TopOfBookWriter {
             inner: inner.clone(),
@@ -61,7 +61,20 @@ pub fn create_top_of_book() -> (TopOfBookWriter, TopOfBookReader) {
 }
 
 impl TopOfBookWriter {
-    pub fn write(
+    pub fn write(&self, snapshot: TopOfBookSnapshot) {
+        self.write_with_seq_lock(
+            snapshot.bid_price,
+            snapshot.bid_size,
+            snapshot.ask_price,
+            snapshot.ask_size,
+        );
+    }
+
+    pub fn clean(&self) {
+        self.write_with_seq_lock(Decimal::ZERO, Decimal::ZERO, Decimal::ZERO, Decimal::ZERO);
+    }
+
+    fn write_with_seq_lock(
         &self,
         bid_price: Decimal,
         bid_size: Decimal,
@@ -78,10 +91,10 @@ impl TopOfBookWriter {
 }
 
 impl TopOfBookReader {
-    pub fn get_snapshot(&self) -> Result<TopOfBookSnapshot, TopOfBookError> {
+    pub fn get_snapshot(&self) -> Result<TopOfBookSnapshot, AtomicTopOfBookError> {
         let s1 = self.inner.seq.load(Ordering::Acquire);
         if s1 % 2 != 0 {
-            return Err(TopOfBookError::WriteInProgress);
+            return Err(AtomicTopOfBookError::WriteInProgress);
         }
 
         let snapshot = TopOfBookSnapshot {
@@ -94,7 +107,7 @@ impl TopOfBookReader {
         let s2 = self.inner.seq.load(Ordering::Acquire);
 
         if s1 != s2 {
-            return Err(TopOfBookError::Contended);
+            return Err(AtomicTopOfBookError::Contended);
         }
 
         Ok(snapshot)
@@ -132,7 +145,7 @@ mod tests {
 
         assert!(matches!(
             reader.get_snapshot(),
-            Err(TopOfBookError::WriteInProgress)
+            Err(AtomicTopOfBookError::WriteInProgress)
         ));
     }
 
@@ -165,7 +178,8 @@ mod tests {
 
         for _ in 0..10_000 {
             match reader.get_snapshot() {
-                Err(TopOfBookError::WriteInProgress) | Err(TopOfBookError::Contended) => continue,
+                Err(AtomicTopOfBookError::WriteInProgress)
+                | Err(AtomicTopOfBookError::Contended) => continue,
                 Ok(snap) => {
                     let is_state_a = snap == snapshot("1.0", "1.0", "2.0", "1.0");
                     let is_state_b = snap == snapshot("10.0", "10.0", "20.0", "10.0");
@@ -195,8 +209,8 @@ mod tests {
             }
         });
 
-        let contended_seen =
-            (0..100_000).any(|_| matches!(reader.get_snapshot(), Err(TopOfBookError::Contended)));
+        let contended_seen = (0..100_000)
+            .any(|_| matches!(reader.get_snapshot(), Err(AtomicTopOfBookError::Contended)));
 
         stop.store(true, Ordering::Relaxed);
         writer_thread.join().unwrap();
@@ -211,7 +225,12 @@ mod tests {
     }
 
     fn write(writer: &TopOfBookWriter, bp: &str, bs: &str, ap: &str, ask: &str) {
-        writer.write(dec(bp), dec(bs), dec(ap), dec(ask));
+        writer.write(TopOfBookSnapshot {
+            bid_price: dec(bp),
+            bid_size: dec(bs),
+            ask_price: dec(ap),
+            ask_size: dec(ask),
+        });
     }
 
     fn snapshot(bp: &str, bs: &str, ap: &str, ask: &str) -> TopOfBookSnapshot {
