@@ -1,4 +1,3 @@
-use crate::exchanges::exchange_error2::ExchangeError2;
 use std::fmt::Display;
 use tungstenite::{Error, Message};
 
@@ -11,19 +10,11 @@ pub enum WebsocketError {
 
     #[allow(dead_code)]
     MissingMessageConfiguration,
-
-    DependencyError(ExchangeError2),
 }
 
 impl From<Error> for WebsocketError {
     fn from(err: Error) -> WebsocketError {
         WebsocketError::ConnectionError(err)
-    }
-}
-
-impl From<ExchangeError2> for WebsocketError {
-    fn from(err: ExchangeError2) -> WebsocketError {
-        WebsocketError::DependencyError(err)
     }
 }
 
@@ -44,9 +35,6 @@ impl Display for WebsocketError {
             }
             WebsocketError::MissingMessageConfiguration => {
                 write!(f, "Missing message configuration")
-            }
-            WebsocketError::DependencyError(err) => {
-                write!(f, "Dependency error: {}", err)
             }
         }
     }
