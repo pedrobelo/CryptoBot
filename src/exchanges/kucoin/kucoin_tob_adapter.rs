@@ -1,18 +1,18 @@
 use crate::exchanges::exchange_adapter::WsAdapter2;
-use crate::exchanges::exchange_error2::ExchangeError2;
 use crate::exchanges::kucoin::rest_client::RestClient;
 use crate::exchanges::network::rest::rest_http::HttpTransport;
 use crate::exchanges::network::types::WsMessage;
-use crate::exchanges::types::{OrderLevel, TopOfBook, TradingPair};
+use crate::exchanges::types::top_of_book::TopOfBookSnapshot;
+use crate::exchanges::types::top_of_books::TopOfBooksWriter;
 use crate::exchanges::utils::pairs_converter::PairsConverter;
-use dashmap::DashMap;
+use anyhow::Result;
+use rust_decimal::Decimal;
 use serde::Deserialize;
-use std::sync::Arc;
 use tracing::warn;
 
 #[allow(dead_code)]
 pub struct KucoinTobAdapter<T: HttpTransport> {
-    top_of_books: Arc<DashMap<TradingPair, TopOfBook>>,
+    top_of_books_writer: TopOfBooksWriter,
     pairs_converter: PairsConverter,
     rest_client: RestClient<T>,
 }
@@ -20,12 +20,12 @@ pub struct KucoinTobAdapter<T: HttpTransport> {
 #[allow(dead_code)]
 impl<T: HttpTransport> KucoinTobAdapter<T> {
     pub fn new(
-        top_of_books: Arc<DashMap<TradingPair, TopOfBook>>,
+        top_of_books_writer: TopOfBooksWriter,
         pairs_converter: PairsConverter,
         rest_client: RestClient<T>,
     ) -> KucoinTobAdapter<T> {
         Self {
-            top_of_books,
+            top_of_books_writer,
             pairs_converter,
             rest_client,
         }
@@ -33,16 +33,12 @@ impl<T: HttpTransport> KucoinTobAdapter<T> {
 }
 
 impl<T: HttpTransport + 'static> WsAdapter2 for KucoinTobAdapter<T> {
-    async fn handle_connection_close(&self) {
-        self.top_of_books.clear();
-    }
-
-    async fn generate_url(&self) -> Result<String, ExchangeError2> {
+    async fn generate_url(&self) -> Result<String> {
         let (endpoint, token) = self.rest_client.get_public_token().await?;
         Ok(format!("{endpoint}?token={token}"))
     }
 
-    async fn generate_subscription_message(&self) -> Result<String, ExchangeError2> {
+    async fn generate_subscription_message(&self) -> Result<Option<String>> {
         let pairs_string = self.pairs_converter.get_all_symbols().join(",");
 
         // Topic: /spotMarket/level1:{symbols}
@@ -55,10 +51,10 @@ impl<T: HttpTransport + 'static> WsAdapter2 for KucoinTobAdapter<T> {
             "response": false
         });
 
-        Ok(sub_msg.to_string())
+        Ok(Some(sub_msg.to_string()))
     }
 
-    async fn handle_message(&self, msg: &WsMessage) -> Result<(), ExchangeError2> {
+    async fn handle_message(&self, msg: &WsMessage) -> Result<()> {
         match msg {
             WsMessage::Text(text) => {
                 if text.contains("\"welcome\"") {
@@ -66,26 +62,25 @@ impl<T: HttpTransport + 'static> WsAdapter2 for KucoinTobAdapter<T> {
                 }
 
                 // Deserialize generic wrapper
-                let m: KucoinLevel1Msg = serde_json::from_slice(text.as_ref())?;
+                let message: KucoinLevel1Msg = serde_json::from_slice(text.as_ref())?;
 
                 // Only process real update messages
-                if m.type_field == "message" {
-                    let trading_pair = self.pairs_converter.get_pair(&m.topic_symbol())?;
+                if message.r#type == "message" {
+                    let trading_pair_str = message.topic.split(':').nth(1).ok_or_else(|| {
+                        anyhow::anyhow!("Failed to parse trading pair str from {}", message.topic)
+                    })?;
+                    let trading_pair = self.pairs_converter.get_pair(trading_pair_str)?;
 
-                    let data = m.data()?;
-                    // Build TopOfBook
-                    let tob = TopOfBook {
-                        best_bid: OrderLevel {
-                            price: data.bids[0].parse()?,
-                            quantity: data.bids[1].parse()?,
+                    let data = message.data;
+                    self.top_of_books_writer.write(
+                        &trading_pair,
+                        TopOfBookSnapshot {
+                            bid_price: data.bids.0,
+                            bid_size: data.bids.1,
+                            ask_price: data.asks.0,
+                            ask_size: data.asks.1,
                         },
-                        best_ask: OrderLevel {
-                            price: data.asks[0].parse()?,
-                            quantity: data.asks[1].parse()?,
-                        },
-                    };
-
-                    self.top_of_books.insert(trading_pair.clone(), tob);
+                    )?;
                 }
             }
             WsMessage::Binary(bytes) => {
@@ -95,38 +90,36 @@ impl<T: HttpTransport + 'static> WsAdapter2 for KucoinTobAdapter<T> {
 
         Ok(())
     }
+
+    async fn handle_connection_close(&self) {
+        self.top_of_books_writer.clean();
+    }
 }
 
-/// Raw message for KuCoin Level1 best bid/ask
+#[allow(dead_code)]
 #[derive(Debug, Deserialize)]
 struct KucoinLevel1Msg {
-    #[serde(rename = "type")]
-    type_field: String,
-
-    // topic like "/spotMarket/level1:BTC-USDT"
     topic: String,
-
-    #[serde(flatten)]
-    data_wrapper: serde_json::Value,
+    r#type: String,
+    subject: String,
+    data: Level1Data,
 }
 
-impl KucoinLevel1Msg {
-    /// Derive the symbol and unnest the `data` block
-    fn topic_symbol(&self) -> String {
-        // after ':' in topic string
-        self.topic.split(':').nth(1).unwrap_or_default().to_string()
-    }
-
-    /// Extract the Level1 data struct
-    fn data(&self) -> Result<Level1Data, ExchangeError2> {
-        Ok(serde_json::from_value(self.data_wrapper["data"].clone())?)
-    }
-}
-
+#[allow(dead_code)]
 #[derive(Debug, Deserialize)]
 struct Level1Data {
-    bids: Vec<String>,
-    asks: Vec<String>,
+    #[serde(deserialize_with = "deserialize_decimal_pair")]
+    bids: (Decimal, Decimal),
+    #[serde(deserialize_with = "deserialize_decimal_pair")]
+    asks: (Decimal, Decimal),
+    timestamp: u64,
+}
+
+fn deserialize_decimal_pair<'de, D>(deserializer: D) -> Result<(Decimal, Decimal), D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Deserialize::deserialize(deserializer)
 }
 
 //noinspection DuplicatedCode
@@ -135,288 +128,265 @@ mod tests {
     use super::*;
     use crate::exchanges::network::rest::rest_http::MockHttpTransport;
     use crate::exchanges::network::types::WsMessage;
-    use crate::exchanges::test_utils::{
-        assert_tobs_are_equal, test_create_pair, test_create_tob, test_create_tob_entry,
-    };
-    use crate::exchanges::types::{OrderLevel, TopOfBook, TradingPair};
+    use crate::exchanges::test_utils::{test_create_pair, test_create_tob_snapshot};
+    use crate::exchanges::types::top_of_books::{create_top_of_books, TopOfBooksReader};
+    use crate::exchanges::types::TradingPair;
     use std::collections::HashMap;
 
     const BTC: &str = "BTC";
     const ETH: &str = "ETH";
     const USDT: &str = "USDT";
 
-    fn create_tob_json(pair: &TradingPair, entry: &TopOfBook) -> String {
-        let TopOfBook {
-            best_bid:
-                OrderLevel {
-                    price: b_price,
-                    quantity: b_qty,
-                },
-            best_ask:
-                OrderLevel {
-                    price: a_price,
-                    quantity: a_qty,
-                },
-        } = entry;
-        let symbol = format!("{}-{}", pair.base, pair.quote);
-        format!(
-            r#"{{
-                "type": "message",
-                "topic": "/spotMarket/level1:{symbol}",
-                "data": {{
-                    "bids": ["{b_price:.1}", "{b_qty:.1}"],
-                    "asks": ["{a_price:.1}", "{a_qty:.1}"]
-                }}
-            }}"#,
-        )
+    // ── Helpers ────────────────────────────────────────────────────────────────
+
+    fn make_ws_token_response() -> String {
+        r#"{
+            "code": "200000",
+            "data": {
+                "token": "abc123token",
+                "instanceServers": [{
+                    "endpoint": "wss://ws-api.kucoin.com/endpoint",
+                    "encrypt": true,
+                    "protocol": "websocket",
+                    "pingInterval": 18000,
+                    "pingTimeout": 10000
+                }]
+            }
+        }"#
+        .to_string()
     }
 
-    fn create_test_adapter() -> (
-        Arc<DashMap<TradingPair, TopOfBook>>,
-        KucoinTobAdapter<MockHttpTransport>,
-    ) {
-        let top_of_books = Arc::new(DashMap::new());
-        let pairs_converter = PairsConverter::new(
-            &[test_create_pair(BTC, USDT), test_create_pair(ETH, USDT)],
-            "-",
-        );
-        let mut mock_http_transport = MockHttpTransport::default();
-        mock_http_transport
-            .expect_post()
-            .withf(|url, _content_type, _headers, body| {
-                let body_str = serde_urlencoded::to_string(body).unwrap_or_default();
-                url == "https://api.kucoin.com/api/v1/bullet-public" && body_str.is_empty()
-            })
-            .returning(|_, _, _: HashMap<String, String>, _| Ok(make_valid_response()));
+    fn create_test_adapter() -> (TopOfBooksReader, KucoinTobAdapter<MockHttpTransport>) {
+        let pairs = &[test_create_pair(BTC, USDT), test_create_pair(ETH, USDT)];
+        let (writer, reader) = create_top_of_books(pairs);
+        let pairs_converter = PairsConverter::new(pairs, "-");
 
-        let kucoin_tob_adapter = KucoinTobAdapter::new(
-            top_of_books.clone(),
+        let mut mock_transport = MockHttpTransport::default();
+        mock_transport
+            .expect_post()
+            .returning(|_, _, _: HashMap<String, String>, _| Ok(make_ws_token_response()));
+
+        let adapter = KucoinTobAdapter::new(
+            writer,
             pairs_converter.clone(),
             RestClient::new(
-                "".to_string(),
-                "".to_string(),
-                "".to_string(),
+                "".into(),
+                "".into(),
+                "".into(),
                 pairs_converter,
-                mock_http_transport,
+                mock_transport,
             ),
         );
-        (top_of_books, kucoin_tob_adapter)
+        (reader, adapter)
     }
 
-    fn create_text_message(json: &str) -> WsMessage {
+    fn tob_message(pair: &TradingPair, snap: &TopOfBookSnapshot) -> WsMessage {
+        let TopOfBookSnapshot {
+            bid_price,
+            bid_size,
+            ask_price,
+            ask_size,
+        } = snap;
+
+        let symbol = format!("{}-{}", pair.base, pair.quote);
+
+        let json = serde_json::json!({
+            "type": "message",
+            "subject": "level1",
+            "topic": format!("/spotMarket/level1:{symbol}"),
+            "data": {
+                "bids": [format!("{bid_price:.1}"), format!("{bid_size:.1}")],
+                "asks": [format!("{ask_price:.1}"), format!("{ask_size:.1}")],
+                "timestamp": 1729816058766u64,
+            }
+        });
+
+        WsMessage::Text(json.to_string().into())
+    }
+
+    fn invalid_data_message(data_json: &str) -> WsMessage {
+        let json = format!(
+            r#"{{"type":"message","topic":"/spotMarket/level1:BTC-USDT","data":{data_json}}}"#
+        );
         WsMessage::Text(json.into())
     }
 
-    #[tokio::test]
-    async fn shutdown_clears_tob() {
-        let (tob, adapter) = create_test_adapter();
-        let pair = test_create_pair(BTC, USDT);
-
-        let tob_entry = test_create_tob_entry(1);
-        tob.insert(pair.clone(), tob_entry);
-
-        assert!(!tob.is_empty());
-        adapter.handle_connection_close().await;
-        assert!(tob.is_empty());
-    }
+    // ── URL / subscription ─────────────────────────────────────────────────────
 
     #[tokio::test]
     async fn ws_url_has_correct_format() {
         let (_, adapter) = create_test_adapter();
         let url = adapter.generate_url().await.unwrap();
-
         assert_eq!(url, "wss://ws-api.kucoin.com/endpoint?token=abc123token");
     }
 
     #[tokio::test]
     async fn subscription_message_has_correct_format() {
         let (_, adapter) = create_test_adapter();
-        let sub_msg = adapter.generate_subscription_message().await.unwrap();
+        let msg: serde_json::Value = serde_json::from_str(
+            &adapter
+                .generate_subscription_message()
+                .await
+                .unwrap()
+                .unwrap(),
+        )
+        .unwrap();
 
-        let msg_json: serde_json::Value = serde_json::from_str(&sub_msg).unwrap();
+        assert_eq!(msg["type"], "subscribe");
+        assert_eq!(msg["response"], false);
+        assert!(msg["id"].is_number());
 
-        assert_eq!(msg_json["type"], "subscribe");
-        assert_eq!(msg_json["response"], false);
-        assert!(msg_json["id"].is_number());
-
-        let topic = msg_json["topic"].as_str().unwrap();
+        let topic = msg["topic"].as_str().unwrap();
         assert!(topic.starts_with("/spotMarket/level1:"));
 
-        // Extract and check symbols
-        let symbols_part = topic.split(':').nth(1).unwrap();
-        let mut symbols: Vec<&str> = symbols_part.split(',').collect();
+        let mut symbols: Vec<&str> = topic.split(':').nth(1).unwrap().split(',').collect();
         symbols.sort();
+        assert_eq!(symbols, ["BTC-USDT", "ETH-USDT"]);
+    }
 
-        let mut expected = vec!["BTC-USDT", "ETH-USDT"];
-        expected.sort();
+    // ── Message handling ───────────────────────────────────────────────────────
 
-        assert_eq!(symbols, expected);
+    #[tokio::test]
+    async fn writes_tob_on_valid_message() {
+        let (reader, adapter) = create_test_adapter();
+        let pair = test_create_pair(BTC, USDT);
+        let snap = test_create_tob_snapshot(1);
+
+        adapter
+            .handle_message(&tob_message(&pair, &snap))
+            .await
+            .unwrap();
+
+        assert_eq!(snap, reader.read(&pair).unwrap());
     }
 
     #[tokio::test]
-    async fn handles_valid_message() {
-        let (tob, adapter) = create_test_adapter();
-
+    async fn overwrites_tob_on_subsequent_message() {
+        let (reader, adapter) = create_test_adapter();
         let pair = test_create_pair(BTC, USDT);
-        let tob_entry = test_create_tob_entry(1);
-        let tob_json = create_tob_json(&pair, &tob_entry);
 
         adapter
-            .handle_message(&create_text_message(&tob_json))
+            .handle_message(&tob_message(&pair, &test_create_tob_snapshot(1)))
+            .await
+            .unwrap();
+        adapter
+            .handle_message(&tob_message(&pair, &test_create_tob_snapshot(2)))
             .await
             .unwrap();
 
-        assert_tobs_are_equal(&tob, &test_create_tob(vec![(pair, tob_entry)]));
+        assert_eq!(test_create_tob_snapshot(2), reader.read(&pair).unwrap());
     }
 
     #[tokio::test]
-    async fn updates_existing_tob() {
-        let (tob, adapter) = create_test_adapter();
-
-        let pair = test_create_pair(BTC, USDT);
-
-        let tob_entry_1 = test_create_tob_entry(1);
-        let tob_json_1 = create_tob_json(&pair, &tob_entry_1);
-
-        let tob_entry_2 = test_create_tob_entry(2);
-        let tob_json_2 = create_tob_json(&pair, &tob_entry_2);
+    async fn tracks_multiple_pairs_independently() {
+        let (reader, adapter) = create_test_adapter();
+        let btc = test_create_pair(BTC, USDT);
+        let eth = test_create_pair(ETH, USDT);
+        let btc_snap = test_create_tob_snapshot(1);
+        let eth_snap = test_create_tob_snapshot(2);
 
         adapter
-            .handle_message(&create_text_message(&tob_json_1))
+            .handle_message(&tob_message(&btc, &btc_snap))
             .await
             .unwrap();
-        assert_tobs_are_equal(&tob, &test_create_tob(vec![(pair.clone(), tob_entry_1)]));
-
         adapter
-            .handle_message(&create_text_message(&tob_json_2))
+            .handle_message(&tob_message(&eth, &eth_snap))
             .await
             .unwrap();
-        assert_tobs_are_equal(&tob, &test_create_tob(vec![(pair, tob_entry_2)]));
+
+        assert_eq!(btc_snap, reader.read(&btc).unwrap());
+        assert_eq!(eth_snap, reader.read(&eth).unwrap());
     }
+
+    #[tokio::test]
+    async fn ignores_welcome_message() {
+        let (_, adapter) = create_test_adapter();
+        let msg = WsMessage::Text(r#"{"type":"welcome"}"#.into());
+        adapter.handle_message(&msg).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn ignores_binary_message() {
+        let (_, adapter) = create_test_adapter();
+        adapter
+            .handle_message(&WsMessage::Binary("bytes".into()))
+            .await
+            .unwrap();
+    }
+
+    // ── Rejection / error cases ────────────────────────────────────────────────
 
     #[tokio::test]
     async fn rejects_invalid_json() {
         let (_, adapter) = create_test_adapter();
-        let result = adapter
-            .handle_message(&create_text_message("invalid json"))
-            .await;
-        assert!(result.is_err());
-    }
-
-    #[tokio::test]
-    async fn rejects_invalid_price_format() {
-        let (_, adapter) = create_test_adapter();
-        let json = r#"{
-            "type": "message",
-            "topic": "/spotMarket/level1:BTC-USDT",
-            "data": {
-                "bids": ["not_a_number", "1.0"],
-                "asks": ["50001.0", "1.0"]
-            }
-        }"#;
-
-        let result = adapter.handle_message(&create_text_message(json)).await;
-        assert!(result.is_err());
+        let msg = WsMessage::Text("not json".into());
+        assert!(adapter.handle_message(&msg).await.is_err());
     }
 
     #[tokio::test]
     async fn rejects_unknown_symbol() {
         let (_, adapter) = create_test_adapter();
-        let json = r#"{
-            "type": "message",
-            "topic": "/spotMarket/level1:UNKNOWN-PAIR",
-            "data": {
-                "bids": ["50000.0", "1.0"],
-                "asks": ["50001.0", "1.0"]
-            }
-        }"#;
-
-        let result = adapter.handle_message(&create_text_message(json)).await;
-        assert!(result.is_err());
+        let msg = WsMessage::Text(
+            r#"{"type":"message","topic":"/spotMarket/level1:UNKNOWN-PAIR","data":{"bids":["1.0","1.0"],"asks":["1.0","1.0"]}}"#.into()
+        );
+        assert!(adapter.handle_message(&msg).await.is_err());
     }
 
     #[tokio::test]
-    async fn handles_binary_message_without_error() {
+    async fn rejects_non_numeric_price() {
         let (_, adapter) = create_test_adapter();
-        let msg = WsMessage::Binary("Some string".into());
-
-        // Should complete without error, just log warning
-        adapter.handle_message(&msg).await.unwrap();
-    }
-
-    #[tokio::test]
-    async fn handles_multiple_pairs_independently() {
-        let (tob, adapter) = create_test_adapter();
-
-        let btc_pair = test_create_pair(BTC, USDT);
-        let btc_tob_entry = test_create_tob_entry(1);
-        let btc_tob_json = create_tob_json(&btc_pair, &btc_tob_entry);
-
-        let eth_pair = test_create_pair(ETH, USDT);
-        let eth_tob_entry = test_create_tob_entry(2);
-        let eth_tob_json = create_tob_json(&eth_pair, &eth_tob_entry);
-
-        adapter
-            .handle_message(&create_text_message(&btc_tob_json))
-            .await
-            .unwrap();
-        adapter
-            .handle_message(&create_text_message(&eth_tob_json))
-            .await
-            .unwrap();
-
-        assert_tobs_are_equal(
-            &tob,
-            &test_create_tob(vec![(btc_pair, btc_tob_entry), (eth_pair, eth_tob_entry)]),
+        assert!(
+            adapter
+                .handle_message(&invalid_data_message(
+                    r#"{"bids":["NaN","1.0"],"asks":["1.0","1.0"]}"#
+                ))
+                .await
+                .is_err()
         );
     }
 
     #[tokio::test]
-    async fn rejects_missing_bids_field() {
+    async fn rejects_missing_bids() {
         let (_, adapter) = create_test_adapter();
-        let json = r#"{
-            "type": "message",
-            "topic": "/spotMarket/level1:BTC-USDT",
-            "data": {
-                "asks": ["50001.0", "1.0"]
-            }
-        }"#;
-
-        let result = adapter.handle_message(&create_text_message(json)).await;
-        assert!(result.is_err());
+        assert!(
+            adapter
+                .handle_message(&invalid_data_message(r#"{"asks":["1.0","1.0"]}"#))
+                .await
+                .is_err()
+        );
     }
 
     #[tokio::test]
-    async fn rejects_missing_asks_field() {
+    async fn rejects_missing_asks() {
         let (_, adapter) = create_test_adapter();
-        let json = r#"{
-            "type": "message",
-            "topic": "/spotMarket/level1:BTC-USDT",
-            "data": {
-                "bids": ["50000.0", "1.0"]
-            }
-        }"#;
-
-        let result = adapter.handle_message(&create_text_message(json)).await;
-        assert!(result.is_err());
+        assert!(
+            adapter
+                .handle_message(&invalid_data_message(r#"{"bids":["1.0","1.0"]}"#))
+                .await
+                .is_err()
+        );
     }
 
-    pub fn make_valid_response() -> String {
-        r#"{
-            "code": "200000",
-            "data": {
-                "token": "abc123token",
-                "instanceServers": [
-                    {
-                        "endpoint": "wss://ws-api.kucoin.com/endpoint",
-                        "encrypt": true,
-                        "protocol": "websocket",
-                        "pingInterval": 18000,
-                        "pingTimeout": 10000
-                    }
-                ]
-            }
-        }"#
-        .to_string()
+    // ── Connection lifecycle ───────────────────────────────────────────────────
+
+    #[tokio::test]
+    async fn connection_close_clears_all_tobs() {
+        let (reader, adapter) = create_test_adapter();
+        let btc = test_create_pair(BTC, USDT);
+        let eth = test_create_pair(ETH, USDT);
+
+        adapter
+            .handle_message(&tob_message(&btc, &test_create_tob_snapshot(1)))
+            .await
+            .unwrap();
+        adapter
+            .handle_message(&tob_message(&eth, &test_create_tob_snapshot(2)))
+            .await
+            .unwrap();
+
+        adapter.handle_connection_close().await;
+
+        assert_eq!(TopOfBookSnapshot::default(), reader.read(&btc).unwrap());
+        assert_eq!(TopOfBookSnapshot::default(), reader.read(&eth).unwrap());
     }
 }

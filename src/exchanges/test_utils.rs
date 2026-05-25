@@ -1,44 +1,18 @@
-use crate::exchanges::types::{OrderLevel, TopOfBook, TradingPair};
-use dashmap::DashMap;
+use crate::exchanges::types::top_of_book::TopOfBookSnapshot;
+use crate::exchanges::types::TradingPair;
+use rust_decimal::prelude::FromPrimitive;
+use rust_decimal::Decimal;
 
 pub fn test_create_pair(base: &str, quote: &str) -> TradingPair {
     TradingPair::new(base.into(), quote.into())
 }
 
-pub fn test_create_tob_entry(offset: u8) -> TopOfBook {
-    let offset = offset as f64;
-    TopOfBook {
-        best_bid: OrderLevel {
-            price: 1.0 + offset,
-            quantity: 2.0 + offset,
-        },
-        best_ask: OrderLevel {
-            price: 3.0 + offset,
-            quantity: 4.0 + offset,
-        },
-    }
-}
-
-pub fn test_create_tob(entries: Vec<(TradingPair, TopOfBook)>) -> DashMap<TradingPair, TopOfBook> {
-    let tob = DashMap::new();
-    entries.into_iter().for_each(|(pair, entry)| {
-        tob.insert(pair, entry);
-    });
-
-    tob
-}
-
-pub fn assert_tobs_are_equal(
-    actual: &DashMap<TradingPair, TopOfBook>,
-    expected: &DashMap<TradingPair, TopOfBook>,
-) {
-    assert_eq!(actual.len(), expected.len(), "Maps have different sizes");
-    for entry in actual.iter() {
-        assert_eq!(
-            expected.get(entry.key()).as_deref(),
-            Some(entry.value()),
-            "Mismatch for key {:?}",
-            entry.key()
-        );
+pub fn test_create_tob_snapshot(offset: u8) -> TopOfBookSnapshot {
+    let offset = Decimal::from_u8(offset).unwrap();
+    TopOfBookSnapshot {
+        bid_price: Decimal::from_f32(1.0).unwrap() + offset,
+        bid_size: Decimal::from_f32(2.0).unwrap() + offset,
+        ask_price: Decimal::from_f32(3.0).unwrap() + offset,
+        ask_size: Decimal::from_f32(4.0).unwrap() + offset,
     }
 }

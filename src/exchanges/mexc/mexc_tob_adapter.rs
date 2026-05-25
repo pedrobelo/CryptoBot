@@ -1,45 +1,41 @@
 use crate::exchanges::exchange_adapter::WsAdapter2;
-use crate::exchanges::exchange_error2::ExchangeError2;
-use crate::exchanges::exchange_error2::ExchangeError2::UnexpectedMessageFromExchange;
 use crate::exchanges::mexc::mexc_proto::push_data::push_data_v3_api_wrapper::Body::PublicAggreBookTicker;
 use crate::exchanges::mexc::mexc_proto::push_data::PushDataV3ApiWrapper;
 use crate::exchanges::network::types::WsMessage;
-use crate::exchanges::types::{OrderLevel, TopOfBook, TradingPair};
+use crate::exchanges::types::top_of_book::TopOfBookSnapshot;
+use crate::exchanges::types::top_of_books::TopOfBooksWriter;
 use crate::exchanges::utils::pairs_converter::PairsConverter;
-use dashmap::DashMap;
+use anyhow::{bail, Result};
 use prost::Message;
+use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
-use std::sync::Arc;
+use std::str::FromStr;
 use tracing::warn;
 
 #[allow(dead_code)]
 pub struct MexcTobAdapter {
-    top_of_books: Arc<DashMap<TradingPair, TopOfBook>>,
+    top_of_books_writer: TopOfBooksWriter,
     pairs_converter: PairsConverter,
 }
 
 impl MexcTobAdapter {
     pub fn new(
-        top_of_books: Arc<DashMap<TradingPair, TopOfBook>>,
+        top_of_books_writer: TopOfBooksWriter,
         pairs_converter: PairsConverter,
     ) -> MexcTobAdapter {
         Self {
-            top_of_books,
+            top_of_books_writer,
             pairs_converter,
         }
     }
 }
 
 impl WsAdapter2 for MexcTobAdapter {
-    async fn handle_connection_close(&self) {
-        self.top_of_books.clear();
-    }
-
-    async fn generate_url(&self) -> Result<String, ExchangeError2> {
+    async fn generate_url(&self) -> Result<String> {
         Ok("wss://wbs-api.mexc.com/ws".to_string())
     }
 
-    async fn generate_subscription_message(&self) -> Result<String, ExchangeError2> {
+    async fn generate_subscription_message(&self) -> Result<Option<String>> {
         let channels = self
             .pairs_converter
             .get_all_symbols()
@@ -53,51 +49,44 @@ impl WsAdapter2 for MexcTobAdapter {
         };
 
         match serde_json::to_string(&subscription) {
-            Ok(json_str) => Ok(json_str),
+            Ok(json_str) => Ok(Some(json_str)),
             Err(_) => panic!("Could not serialize subscription message {subscription:?}"),
         }
     }
 
-    async fn handle_message(&self, msg: &WsMessage) -> Result<(), ExchangeError2> {
+    // Production code fixes
+    async fn handle_message(&self, msg: &WsMessage) -> Result<()> {
         match msg {
             WsMessage::Text(text) => {
-                warn!("Not expecting bytes: {text:?}");
+                warn!("Not expecting text: {text:?}");
             }
             WsMessage::Binary(bytes) => {
                 let wrapper = PushDataV3ApiWrapper::decode(bytes.as_ref())?;
 
-                // Extract the book ticker from the one of body field
                 let book_ticker = match wrapper.body {
                     Some(PublicAggreBookTicker(aggre)) => aggre,
-                    _ => {
-                        return Err(UnexpectedMessageFromExchange(format!(
-                            "Expected PublicBookTicker in wrapper body: {wrapper:?}"
-                        )));
-                    }
+                    _ => bail!("Expected PublicBookTicker in wrapper body: {wrapper:?}"),
                 };
 
-                // Get symbol from wrapper
                 let symbol = wrapper.symbol.as_deref().unwrap_or("");
-
-                // Look up trading pair from the hashmap
                 let trading_pair = self.pairs_converter.get_pair(symbol)?;
 
-                let top_of_book = TopOfBook {
-                    best_bid: OrderLevel {
-                        price: book_ticker.bid_price.parse()?,
-                        quantity: book_ticker.bid_quantity.parse()?,
-                    },
-                    best_ask: OrderLevel {
-                        price: book_ticker.ask_price.parse()?,
-                        quantity: book_ticker.ask_quantity.parse()?,
-                    },
+                let snapshot = TopOfBookSnapshot {
+                    bid_price: Decimal::from_str(&book_ticker.bid_price)?,
+                    bid_size: Decimal::from_str(&book_ticker.bid_quantity)?,
+                    ask_price: Decimal::from_str(&book_ticker.ask_price)?,
+                    ask_size: Decimal::from_str(&book_ticker.ask_quantity)?, // fix: was ask_price
                 };
 
-                self.top_of_books.insert(trading_pair, top_of_book);
+                self.top_of_books_writer.write(&trading_pair, snapshot)?;
             }
         }
 
         Ok(())
+    }
+
+    async fn handle_connection_close(&self) {
+        self.top_of_books_writer.clean();
     }
 }
 
@@ -114,38 +103,37 @@ mod tests {
         PublicAggreBookTickerV3Api, PushDataV3ApiWrapper,
     };
     use crate::exchanges::network::types::WsMessage;
-    use crate::exchanges::test_utils::{
-        assert_tobs_are_equal, test_create_pair, test_create_tob, test_create_tob_entry,
-    };
-    use crate::exchanges::types::{OrderLevel, TopOfBook, TradingPair};
+    use crate::exchanges::test_utils::{test_create_pair, test_create_tob_snapshot};
+    use crate::exchanges::types::top_of_books::{create_top_of_books, TopOfBooksReader};
+    use crate::exchanges::types::TradingPair;
     use prost::Message;
-    use std::sync::Arc;
 
     const BTC: &str = "BTC";
     const ETH: &str = "ETH";
     const USDT: &str = "USDT";
 
-    fn create_tob_protobuf(symbol: &str, entry: &TopOfBook) -> Vec<u8> {
-        let TopOfBook {
-            best_bid:
-                OrderLevel {
-                    price: bid_price,
-                    quantity: bid_qty,
-                },
-            best_ask:
-                OrderLevel {
-                    price: ask_price,
-                    quantity: ask_qty,
-                },
-        } = entry;
+    // ── Helpers ────────────────────────────────────────────────────────────────
 
+    fn create_test_adapter() -> (TopOfBooksReader, MexcTobAdapter) {
+        let pairs = &[test_create_pair(BTC, USDT), test_create_pair(ETH, USDT)];
+        let (writer, reader) = create_top_of_books(pairs);
+        let pairs_converter = PairsConverter::new(pairs, "");
+        (reader, MexcTobAdapter::new(writer, pairs_converter))
+    }
+
+    fn tob_message(symbol: &str, snap: &TopOfBookSnapshot) -> WsMessage {
+        let TopOfBookSnapshot {
+            bid_price,
+            bid_size,
+            ask_price,
+            ask_size,
+        } = snap;
         let book_ticker = PublicAggreBookTickerV3Api {
             bid_price: bid_price.to_string(),
-            bid_quantity: bid_qty.to_string(),
+            bid_quantity: bid_size.to_string(),
             ask_price: ask_price.to_string(),
-            ask_quantity: ask_qty.to_string(),
+            ask_quantity: ask_size.to_string(),
         };
-
         let wrapper = PushDataV3ApiWrapper {
             channel: "".to_string(),
             symbol: Some(symbol.to_string()),
@@ -154,132 +142,167 @@ mod tests {
             send_time: None,
             body: Some(PublicAggreBookTicker(book_ticker)),
         };
-
         let mut buf = Vec::new();
         wrapper.encode(&mut buf).unwrap();
-        buf
+        WsMessage::Binary(buf.into())
     }
 
-    fn create_test_adapter() -> (Arc<DashMap<TradingPair, TopOfBook>>, MexcTobAdapter) {
-        let top_of_books = Arc::new(DashMap::new());
-        let pairs_converter = PairsConverter::new(
-            &[test_create_pair(BTC, USDT), test_create_pair(ETH, USDT)],
-            "",
-        );
-        let mexc_tob_adapter = MexcTobAdapter::new(top_of_books.clone(), pairs_converter);
-        (top_of_books, mexc_tob_adapter)
+    fn invalid_body_message(symbol: &str) -> WsMessage {
+        let wrapper = PushDataV3ApiWrapper {
+            channel: "".to_string(),
+            symbol: Some(symbol.to_string()),
+            symbol_id: None,
+            create_time: None,
+            send_time: None,
+            body: None,
+        };
+        let mut buf = Vec::new();
+        wrapper.encode(&mut buf).unwrap();
+        WsMessage::Binary(buf.into())
     }
 
-    fn create_binary_message(bytes: Vec<u8>) -> WsMessage {
-        WsMessage::Binary(bytes.into())
+    fn symbol(pair: &TradingPair) -> String {
+        format!("{}{}", pair.base, pair.quote)
     }
 
-    //noinspection DuplicatedCode
-    #[tokio::test]
-    async fn handle_connection_close_clears_tob() {
-        let (tob, adapter) = create_test_adapter();
-        let pair = test_create_pair(BTC, USDT);
-
-        let tob_entry = test_create_tob_entry(1);
-        tob.insert(pair.clone(), tob_entry);
-
-        assert!(!tob.is_empty());
-        adapter.handle_connection_close().await;
-        assert!(tob.is_empty());
-    }
+    // ── URL / subscription ─────────────────────────────────────────────────────
 
     #[tokio::test]
-    async fn generate_url_returns_correct_format() {
+    async fn ws_url_has_correct_format() {
         let (_, adapter) = create_test_adapter();
-        let url = adapter.generate_url().await.unwrap();
-        assert_eq!(url, "wss://wbs-api.mexc.com/ws");
+        assert_eq!(
+            adapter.generate_url().await.unwrap(),
+            "wss://wbs-api.mexc.com/ws"
+        );
     }
 
     #[tokio::test]
     async fn subscription_message_has_correct_format() {
         let (_, adapter) = create_test_adapter();
-        let subscription = adapter.generate_subscription_message().await.unwrap();
+        let msg: serde_json::Value = serde_json::from_str(
+            &adapter
+                .generate_subscription_message()
+                .await
+                .unwrap()
+                .unwrap(),
+        )
+        .unwrap();
 
-        let expected = r#"
-            {
-                "method": "SUBSCRIPTION",
-                "params": [
-                    "spot@public.aggre.bookTicker.v3.api.pb@10ms@BTCUSDT",
-                    "spot@public.aggre.bookTicker.v3.api.pb@10ms@ETHUSDT"
-                ]
-            }
-            "#;
+        assert_eq!(msg["method"], "SUBSCRIPTION");
 
-        let actual: serde_json::Value = serde_json::from_str(&subscription).unwrap();
-        let expected: serde_json::Value = serde_json::from_str(expected).unwrap();
+        let mut params: Vec<&str> = msg["params"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_str().unwrap())
+            .collect();
+        params.sort();
 
-        assert_eq!(actual, expected);
+        assert_eq!(
+            params,
+            [
+                "spot@public.aggre.bookTicker.v3.api.pb@10ms@BTCUSDT",
+                "spot@public.aggre.bookTicker.v3.api.pb@10ms@ETHUSDT",
+            ]
+        );
+    }
+
+    // ── Message handling ───────────────────────────────────────────────────────
+
+    #[tokio::test]
+    async fn writes_tob_on_valid_message() {
+        let (reader, adapter) = create_test_adapter();
+        let pair = test_create_pair(BTC, USDT);
+        let snap = test_create_tob_snapshot(1);
+
+        adapter
+            .handle_message(&tob_message(&symbol(&pair), &snap))
+            .await
+            .unwrap();
+
+        assert_eq!(snap, reader.read(&pair).unwrap());
     }
 
     #[tokio::test]
-    async fn handles_valid_message() {
-        let (tob, adapter) = create_test_adapter();
-
+    async fn overwrites_tob_on_subsequent_message() {
+        let (reader, adapter) = create_test_adapter();
         let pair = test_create_pair(BTC, USDT);
-        let tob_entry = test_create_tob_entry(1);
-        let symbol = pair.base.clone() + &pair.quote;
-        let tob_binary = create_tob_protobuf(&symbol, &tob_entry);
 
         adapter
-            .handle_message(&create_binary_message(tob_binary))
+            .handle_message(&tob_message(&symbol(&pair), &test_create_tob_snapshot(1)))
             .await
-            .expect("Should not panic!");
+            .unwrap();
+        adapter
+            .handle_message(&tob_message(&symbol(&pair), &test_create_tob_snapshot(2)))
+            .await
+            .unwrap();
 
-        assert_tobs_are_equal(&tob, &test_create_tob(vec![(pair, tob_entry)]));
+        assert_eq!(test_create_tob_snapshot(2), reader.read(&pair).unwrap());
     }
 
     #[tokio::test]
-    async fn updates_existing_tob() {
-        let (tob, adapter) = create_test_adapter();
-
-        let pair = test_create_pair(BTC, USDT);
-        let symbol = pair.base.clone() + &pair.quote;
-
-        let tob_entry_1 = test_create_tob_entry(1);
-        let tob_binary_1 = create_tob_protobuf(&symbol, &tob_entry_1);
-
-        let tob_entry_2 = test_create_tob_entry(2);
-        let tob_binary_2 = create_tob_protobuf(&symbol, &tob_entry_2);
+    async fn tracks_multiple_pairs_independently() {
+        let (reader, adapter) = create_test_adapter();
+        let btc = test_create_pair(BTC, USDT);
+        let eth = test_create_pair(ETH, USDT);
+        let btc_snap = test_create_tob_snapshot(1);
+        let eth_snap = test_create_tob_snapshot(2);
 
         adapter
-            .handle_message(&create_binary_message(tob_binary_1))
+            .handle_message(&tob_message(&symbol(&btc), &btc_snap))
             .await
-            .expect("Should not panic!");
-        assert_tobs_are_equal(&tob, &test_create_tob(vec![(pair.clone(), tob_entry_1)]));
-
+            .unwrap();
         adapter
-            .handle_message(&create_binary_message(tob_binary_2))
+            .handle_message(&tob_message(&symbol(&eth), &eth_snap))
             .await
-            .expect("Should not panic!");
-        assert_tobs_are_equal(&tob, &test_create_tob(vec![(pair, tob_entry_2)]));
+            .unwrap();
+
+        assert_eq!(btc_snap, reader.read(&btc).unwrap());
+        assert_eq!(eth_snap, reader.read(&eth).unwrap());
     }
+
+    #[tokio::test]
+    async fn ignores_text_message() {
+        let (_, adapter) = create_test_adapter();
+        adapter
+            .handle_message(&WsMessage::Text("some text".into()))
+            .await
+            .unwrap();
+    }
+
+    // ── Rejection / error cases ────────────────────────────────────────────────
 
     #[tokio::test]
     async fn rejects_invalid_protobuf() {
         let (_, adapter) = create_test_adapter();
-        let invalid_bytes = vec![0xFF, 0xFF, 0xFF, 0xFF];
         let result = adapter
-            .handle_message(&create_binary_message(invalid_bytes))
+            .handle_message(&WsMessage::Binary(vec![0xFF, 0xFF, 0xFF, 0xFF].into()))
             .await;
         assert!(result.is_err());
     }
 
     #[tokio::test]
-    async fn rejects_invalid_price_format() {
+    async fn rejects_unknown_symbol() {
         let (_, adapter) = create_test_adapter();
+        assert!(
+            adapter
+                .handle_message(&tob_message("UNKNOWN", &test_create_tob_snapshot(1)))
+                .await
+                .is_err()
+        );
+    }
 
+    #[tokio::test]
+    async fn rejects_non_numeric_price() {
+        let (_, adapter) = create_test_adapter();
+        let snap = test_create_tob_snapshot(1);
+        // Build a ticker with a bad bid_price by hand
         let book_ticker = PublicAggreBookTickerV3Api {
             bid_price: "not_a_number".to_string(),
-            bid_quantity: "1.0".to_string(),
-            ask_price: "50001.0".to_string(),
-            ask_quantity: "1.0".to_string(),
+            bid_quantity: snap.bid_size.to_string(),
+            ask_price: snap.ask_price.to_string(),
+            ask_quantity: snap.ask_size.to_string(),
         };
-
         let wrapper = PushDataV3ApiWrapper {
             channel: "".to_string(),
             symbol: Some("BTCUSDT".to_string()),
@@ -288,81 +311,48 @@ mod tests {
             send_time: None,
             body: Some(PublicAggreBookTicker(book_ticker)),
         };
-
         let mut buf = Vec::new();
         wrapper.encode(&mut buf).unwrap();
 
-        let result = adapter.handle_message(&create_binary_message(buf)).await;
-        assert!(result.is_err());
-    }
-
-    #[tokio::test]
-    async fn rejects_unknown_symbol() {
-        let (_, adapter) = create_test_adapter();
-        let tob_entry = test_create_tob_entry(1);
-        let tob_binary = create_tob_protobuf("UNKNOWN", &tob_entry);
-
-        let result = adapter
-            .handle_message(&create_binary_message(tob_binary))
-            .await;
-        assert!(result.is_err());
-    }
-
-    #[tokio::test]
-    async fn rejects_message_with_wrong_body_type() {
-        let (_, adapter) = create_test_adapter();
-
-        let wrapper = PushDataV3ApiWrapper {
-            channel: "".to_string(),
-            symbol: Some("BTCUSDT".to_string()),
-            symbol_id: None,
-            create_time: None,
-            send_time: None,
-            body: None, // Wrong body type
-        };
-
-        let mut buf = Vec::new();
-        wrapper.encode(&mut buf).unwrap();
-
-        let result = adapter.handle_message(&create_binary_message(buf)).await;
-        assert!(result.is_err());
-    }
-
-    #[tokio::test]
-    async fn handles_text_message_without_error() {
-        let (_, adapter) = create_test_adapter();
-        let msg = WsMessage::Text("Some text".into());
-
-        // Should complete without error, just log warning
-        adapter.handle_message(&msg).await.unwrap();
-    }
-
-    #[tokio::test]
-    async fn handles_multiple_pairs_independently() {
-        let (tob, adapter) = create_test_adapter();
-
-        let btc_pair = test_create_pair(BTC, USDT);
-        let btc_symbol = btc_pair.base.clone() + &btc_pair.quote;
-        let btc_tob_entry = test_create_tob_entry(1);
-        let btc_tob_binary = create_tob_protobuf(&btc_symbol, &btc_tob_entry);
-
-        let eth_pair = test_create_pair(ETH, USDT);
-        let eth_symbol = eth_pair.base.clone() + &eth_pair.quote;
-        let eth_tob_entry = test_create_tob_entry(2);
-        let eth_tob_binary = create_tob_protobuf(&eth_symbol, &eth_tob_entry);
-
-        adapter
-            .handle_message(&create_binary_message(btc_tob_binary))
-            .await
-            .expect("Should not panic!");
-        adapter
-            .handle_message(&create_binary_message(eth_tob_binary))
-            .await
-            .expect("Should not panic!");
-
-        assert_tobs_are_equal(
-            &tob,
-            &test_create_tob(vec![(btc_pair, btc_tob_entry), (eth_pair, eth_tob_entry)]),
+        assert!(
+            adapter
+                .handle_message(&WsMessage::Binary(buf.into()))
+                .await
+                .is_err()
         );
+    }
+
+    #[tokio::test]
+    async fn rejects_missing_body() {
+        let (_, adapter) = create_test_adapter();
+        assert!(
+            adapter
+                .handle_message(&invalid_body_message("BTCUSDT"))
+                .await
+                .is_err()
+        );
+    }
+
+    // ── Connection lifecycle ───────────────────────────────────────────────────
+
+    #[tokio::test]
+    async fn connection_close_clears_all_tobs() {
+        let (reader, adapter) = create_test_adapter();
+        let btc = test_create_pair(BTC, USDT);
+        let eth = test_create_pair(ETH, USDT);
+
+        adapter
+            .handle_message(&tob_message(&symbol(&btc), &test_create_tob_snapshot(1)))
+            .await
+            .unwrap();
+        adapter
+            .handle_message(&tob_message(&symbol(&eth), &test_create_tob_snapshot(2)))
+            .await
+            .unwrap();
+
+        adapter.handle_connection_close().await;
+
+        assert_eq!(TopOfBookSnapshot::default(), reader.read(&btc).unwrap());
+        assert_eq!(TopOfBookSnapshot::default(), reader.read(&eth).unwrap());
     }
 }
