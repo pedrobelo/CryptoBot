@@ -1,5 +1,5 @@
 use crate::exchanges::types::top_of_book::{
-    create_top_of_book, AtomicTopOfBookError, TopOfBookReader, TopOfBookSnapshot, TopOfBookWriter,
+    create_top_of_book, AtomicTopOfBookError, TopOfBook, TopOfBookReader, TopOfBookWriter,
 };
 use crate::exchanges::types::top_of_books::TopOfBooksError::UnrecognizedTradingPair;
 use crate::exchanges::types::TradingPair;
@@ -48,7 +48,7 @@ impl TopOfBooksWriter {
     pub fn write(
         &self,
         trading_pair: &TradingPair,
-        snapshot: TopOfBookSnapshot,
+        snapshot: TopOfBook,
     ) -> Result<(), TopOfBooksError> {
         self.top_of_book_writers
             .get(trading_pair)
@@ -63,7 +63,7 @@ impl TopOfBooksWriter {
 }
 
 impl TopOfBooksReader {
-    pub fn read(&self, trading_pair: &TradingPair) -> Result<TopOfBookSnapshot, TopOfBooksError> {
+    pub fn read(&self, trading_pair: &TradingPair) -> Result<TopOfBook, TopOfBooksError> {
         let snapshot = self
             .top_of_book_readers
             .get(trading_pair)
@@ -77,6 +77,7 @@ impl TopOfBooksReader {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::exchanges::types::top_of_book::PriceLevel;
 
     // ── writer tests ──────────────────────────────────────────────────────────
 
@@ -172,12 +173,16 @@ mod tests {
         create_top_of_books(pairs)
     }
 
-    fn snap(bp: &str, bs: &str, ap: &str, ask: &str) -> TopOfBookSnapshot {
-        TopOfBookSnapshot {
-            bid_price: dec(bp),
-            bid_size: dec(bs),
-            ask_price: dec(ap),
-            ask_size: dec(ask),
+    fn snap(bid_price: &str, bid_size: &str, ask_price: &str, ask_size: &str) -> TopOfBook {
+        TopOfBook {
+            bid: PriceLevel {
+                price: dec(bid_price),
+                size: dec(bid_size),
+            },
+            ask: PriceLevel {
+                price: dec(ask_price),
+                size: dec(ask_size),
+            },
         }
     }
 

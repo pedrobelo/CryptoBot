@@ -33,15 +33,3 @@ impl fmt::Display for TradingPair {
         write!(f, "{} / {}", self.base, self.quote)
     }
 }
-
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
-pub struct OrderLevel {
-    pub price: Decimal,
-    pub quantity: Decimal,
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
-pub struct TopOfBook {
-    pub best_bid: OrderLevel,
-    pub best_ask: OrderLevel,
-}

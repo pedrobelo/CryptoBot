@@ -2,7 +2,7 @@ use crate::exchanges::exchange_adapter::WsAdapter2;
 use crate::exchanges::mexc::mexc_proto::push_data::push_data_v3_api_wrapper::Body::PublicAggreBookTicker;
 use crate::exchanges::mexc::mexc_proto::push_data::PushDataV3ApiWrapper;
 use crate::exchanges::network::types::WsMessage;
-use crate::exchanges::types::top_of_book::TopOfBookSnapshot;
+use crate::exchanges::types::top_of_book::{PriceLevel, TopOfBook};
 use crate::exchanges::types::top_of_books::TopOfBooksWriter;
 use crate::exchanges::utils::pairs_converter::PairsConverter;
 use anyhow::{bail, Result};
@@ -71,11 +71,15 @@ impl WsAdapter2 for MexcTobAdapter {
                 let symbol = wrapper.symbol.as_deref().unwrap_or("");
                 let trading_pair = self.pairs_converter.get_pair(symbol)?;
 
-                let snapshot = TopOfBookSnapshot {
-                    bid_price: Decimal::from_str(&book_ticker.bid_price)?,
-                    bid_size: Decimal::from_str(&book_ticker.bid_quantity)?,
-                    ask_price: Decimal::from_str(&book_ticker.ask_price)?,
-                    ask_size: Decimal::from_str(&book_ticker.ask_quantity)?, // fix: was ask_price
+                let snapshot = TopOfBook {
+                    bid: PriceLevel {
+                        price: Decimal::from_str(&book_ticker.bid_price)?,
+                        size: Decimal::from_str(&book_ticker.bid_quantity)?,
+                    },
+                    ask: PriceLevel {
+                        price: Decimal::from_str(&book_ticker.ask_price)?,
+                        size: Decimal::from_str(&book_ticker.ask_quantity)?,
+                    },
                 };
 
                 self.top_of_books_writer.write(&trading_pair, snapshot)?;
@@ -121,12 +125,18 @@ mod tests {
         (reader, MexcTobAdapter::new(writer, pairs_converter))
     }
 
-    fn tob_message(symbol: &str, snap: &TopOfBookSnapshot) -> WsMessage {
-        let TopOfBookSnapshot {
-            bid_price,
-            bid_size,
-            ask_price,
-            ask_size,
+    fn tob_message(symbol: &str, snap: &TopOfBook) -> WsMessage {
+        let TopOfBook {
+            bid:
+                PriceLevel {
+                    price: bid_price,
+                    size: bid_size,
+                },
+            ask:
+                PriceLevel {
+                    price: ask_price,
+                    size: ask_size,
+                },
         } = snap;
         let book_ticker = PublicAggreBookTickerV3Api {
             bid_price: bid_price.to_string(),
@@ -299,9 +309,9 @@ mod tests {
         // Build a ticker with a bad bid_price by hand
         let book_ticker = PublicAggreBookTickerV3Api {
             bid_price: "not_a_number".to_string(),
-            bid_quantity: snap.bid_size.to_string(),
-            ask_price: snap.ask_price.to_string(),
-            ask_quantity: snap.ask_size.to_string(),
+            bid_quantity: snap.bid.size.to_string(),
+            ask_price: snap.ask.price.to_string(),
+            ask_quantity: snap.ask.price.to_string(),
         };
         let wrapper = PushDataV3ApiWrapper {
             channel: "".to_string(),
@@ -352,7 +362,7 @@ mod tests {
 
         adapter.handle_connection_close().await;
 
-        assert_eq!(TopOfBookSnapshot::default(), reader.read(&btc).unwrap());
-        assert_eq!(TopOfBookSnapshot::default(), reader.read(&eth).unwrap());
+        assert_eq!(TopOfBook::default(), reader.read(&btc).unwrap());
+        assert_eq!(TopOfBook::default(), reader.read(&eth).unwrap());
     }
 }

@@ -2,7 +2,7 @@ use crate::exchanges::exchange_adapter::WsAdapter2;
 use crate::exchanges::kucoin::rest_client::RestClient;
 use crate::exchanges::network::rest::rest_http::HttpTransport;
 use crate::exchanges::network::types::WsMessage;
-use crate::exchanges::types::top_of_book::TopOfBookSnapshot;
+use crate::exchanges::types::top_of_book::{PriceLevel, TopOfBook};
 use crate::exchanges::types::top_of_books::TopOfBooksWriter;
 use crate::exchanges::utils::pairs_converter::PairsConverter;
 use anyhow::Result;
@@ -74,11 +74,15 @@ impl<T: HttpTransport + 'static> WsAdapter2 for KucoinTobAdapter<T> {
                     let data = message.data;
                     self.top_of_books_writer.write(
                         &trading_pair,
-                        TopOfBookSnapshot {
-                            bid_price: data.bids.0,
-                            bid_size: data.bids.1,
-                            ask_price: data.asks.0,
-                            ask_size: data.asks.1,
+                        TopOfBook {
+                            bid: PriceLevel {
+                                price: data.bids.0,
+                                size: data.bids.1,
+                            },
+                            ask: PriceLevel {
+                                price: data.asks.0,
+                                size: data.asks.1,
+                            },
                         },
                     )?;
                 }
@@ -180,12 +184,18 @@ mod tests {
         (reader, adapter)
     }
 
-    fn tob_message(pair: &TradingPair, snap: &TopOfBookSnapshot) -> WsMessage {
-        let TopOfBookSnapshot {
-            bid_price,
-            bid_size,
-            ask_price,
-            ask_size,
+    fn tob_message(pair: &TradingPair, snap: &TopOfBook) -> WsMessage {
+        let TopOfBook {
+            bid:
+                PriceLevel {
+                    price: bid_price,
+                    size: bid_size,
+                },
+            ask:
+                PriceLevel {
+                    price: ask_price,
+                    size: ask_size,
+                },
         } = snap;
 
         let symbol = format!("{}-{}", pair.base, pair.quote);
@@ -386,7 +396,7 @@ mod tests {
 
         adapter.handle_connection_close().await;
 
-        assert_eq!(TopOfBookSnapshot::default(), reader.read(&btc).unwrap());
-        assert_eq!(TopOfBookSnapshot::default(), reader.read(&eth).unwrap());
+        assert_eq!(TopOfBook::default(), reader.read(&btc).unwrap());
+        assert_eq!(TopOfBook::default(), reader.read(&eth).unwrap());
     }
 }

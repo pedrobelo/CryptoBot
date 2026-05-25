@@ -12,32 +12,38 @@ pub enum AtomicTopOfBookError {
     Contended,
 }
 
+#[derive(Default)]
+struct AtomicPriceLevel {
+    price: AtomicDecimal,
+    size: AtomicDecimal,
+}
+
 struct AtomicTopOfBook {
     seq: AtomicU64,
-    bid_price: AtomicDecimal,
-    bid_size: AtomicDecimal,
-    ask_price: AtomicDecimal,
-    ask_size: AtomicDecimal,
+    bid: AtomicPriceLevel,
+    ask: AtomicPriceLevel,
 }
 
 impl AtomicTopOfBook {
     fn new() -> Self {
         Self {
             seq: AtomicU64::new(0),
-            bid_price: AtomicDecimal::default(),
-            bid_size: AtomicDecimal::default(),
-            ask_price: AtomicDecimal::default(),
-            ask_size: AtomicDecimal::default(),
+            bid: AtomicPriceLevel::default(),
+            ask: AtomicPriceLevel::default(),
         }
     }
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct PriceLevel {
+    pub price: Decimal,
+    pub size: Decimal,
+}
+
 #[derive(Debug, Default, Clone, PartialEq)]
-pub struct TopOfBookSnapshot {
-    pub bid_price: Decimal,
-    pub bid_size: Decimal,
-    pub ask_price: Decimal,
-    pub ask_size: Decimal,
+pub struct TopOfBook {
+    pub bid: PriceLevel,
+    pub ask: PriceLevel,
 }
 
 // Not cloneable as we can't have several writers
@@ -61,47 +67,46 @@ pub fn create_top_of_book() -> (TopOfBookWriter, TopOfBookReader) {
 }
 
 impl TopOfBookWriter {
-    pub fn write(&self, snapshot: TopOfBookSnapshot) {
-        self.write_with_seq_lock(
-            snapshot.bid_price,
-            snapshot.bid_size,
-            snapshot.ask_price,
-            snapshot.ask_size,
-        );
+    pub fn write(&self, tob: TopOfBook) {
+        self.write_with_seq_lock(tob);
     }
 
     pub fn clean(&self) {
-        self.write_with_seq_lock(Decimal::ZERO, Decimal::ZERO, Decimal::ZERO, Decimal::ZERO);
+        self.write_with_seq_lock(TopOfBook::default());
     }
 
-    fn write_with_seq_lock(
-        &self,
-        bid_price: Decimal,
-        bid_size: Decimal,
-        ask_price: Decimal,
-        ask_size: Decimal,
-    ) {
+    fn write_with_seq_lock(&self, tob: TopOfBook) {
         self.inner.seq.fetch_add(1, Ordering::Release); // start (even → odd)
-        self.inner.bid_price.update(bid_price, Ordering::Relaxed);
-        self.inner.bid_size.update(bid_size, Ordering::Relaxed);
-        self.inner.ask_price.update(ask_price, Ordering::Relaxed);
-        self.inner.ask_size.update(ask_size, Ordering::Relaxed);
+        self.inner
+            .bid
+            .price
+            .update(tob.bid.price, Ordering::Relaxed);
+        self.inner.bid.size.update(tob.bid.size, Ordering::Relaxed);
+        self.inner
+            .ask
+            .price
+            .update(tob.ask.price, Ordering::Relaxed);
+        self.inner.ask.size.update(tob.ask.size, Ordering::Relaxed);
         self.inner.seq.fetch_add(1, Ordering::Release); // publish (odd → even)
     }
 }
 
 impl TopOfBookReader {
-    pub fn get_snapshot(&self) -> Result<TopOfBookSnapshot, AtomicTopOfBookError> {
+    pub fn get_snapshot(&self) -> Result<TopOfBook, AtomicTopOfBookError> {
         let s1 = self.inner.seq.load(Ordering::Acquire);
         if s1 % 2 != 0 {
             return Err(AtomicTopOfBookError::WriteInProgress);
         }
 
-        let snapshot = TopOfBookSnapshot {
-            bid_price: self.inner.bid_price.to_non_atomic(), // relaxed
-            bid_size: self.inner.bid_size.to_non_atomic(),   // relaxed
-            ask_price: self.inner.ask_price.to_non_atomic(), // relaxed
-            ask_size: self.inner.ask_size.to_non_atomic(),   // relaxed
+        let snapshot = TopOfBook {
+            bid: PriceLevel {
+                price: self.inner.bid.price.to_non_atomic(), // relaxed
+                size: self.inner.bid.size.to_non_atomic(),   // relaxed
+            },
+            ask: PriceLevel {
+                price: self.inner.ask.price.to_non_atomic(), // relaxed
+                size: self.inner.ask.size.to_non_atomic(),   // relaxed
+            },
         };
 
         let s2 = self.inner.seq.load(Ordering::Acquire);
@@ -224,21 +229,26 @@ mod tests {
         create_top_of_book()
     }
 
-    fn write(writer: &TopOfBookWriter, bp: &str, bs: &str, ap: &str, ask: &str) {
-        writer.write(TopOfBookSnapshot {
-            bid_price: dec(bp),
-            bid_size: dec(bs),
-            ask_price: dec(ap),
-            ask_size: dec(ask),
-        });
+    fn write(
+        writer: &TopOfBookWriter,
+        bid_price: &str,
+        bid_size: &str,
+        ask_price: &str,
+        ask_size: &str,
+    ) {
+        writer.write(snapshot(bid_price, bid_size, ask_price, ask_size));
     }
 
-    fn snapshot(bp: &str, bs: &str, ap: &str, ask: &str) -> TopOfBookSnapshot {
-        TopOfBookSnapshot {
-            bid_price: dec(bp),
-            bid_size: dec(bs),
-            ask_price: dec(ap),
-            ask_size: dec(ask),
+    fn snapshot(bid_price: &str, bid_size: &str, ask_price: &str, ask_size: &str) -> TopOfBook {
+        TopOfBook {
+            bid: PriceLevel {
+                price: dec(bid_price),
+                size: dec(bid_size),
+            },
+            ask: PriceLevel {
+                price: dec(ask_price),
+                size: dec(ask_size),
+            },
         }
     }
 
