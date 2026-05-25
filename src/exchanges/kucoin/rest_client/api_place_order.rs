@@ -3,16 +3,17 @@ use crate::exchanges::kucoin::rest_client::RestClient;
 use crate::exchanges::network::rest::rest_http::HttpTransport;
 use crate::exchanges::types::TradingPair;
 use anyhow::Result;
+use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 
 impl<T: HttpTransport> RestClient<T> {
     pub async fn place_order(
         &self,
         trading_pair: TradingPair,
-        quantity: f64,
+        quantity: Decimal,
         client_order_id: &str,
     ) -> Result<String> {
-        let (side, abs_quantity) = if quantity > 0.0 {
+        let (side, abs_quantity) = if quantity > Decimal::ZERO {
             (OrderSide::Buy, quantity)
         } else {
             (OrderSide::Sell, quantity.abs())
@@ -41,7 +42,8 @@ struct PlaceOrderRequest {
     #[serde(rename = "type")]
     r#type: OrderType,
     side: OrderSide,
-    size: f64,
+    #[serde(with = "rust_decimal::serde::str")]
+    size: Decimal,
 }
 
 #[derive(Debug, Deserialize)]
@@ -59,6 +61,8 @@ mod tests {
         mock_post, mock_post_bad_json, mock_post_error,
     };
     use crate::exchanges::types::TradingPair;
+    use rust_decimal::Decimal;
+    use std::str::FromStr;
 
     #[tokio::test]
     async fn place_order_buy_sends_correct_request_and_returns_order_id() {
@@ -73,7 +77,11 @@ mod tests {
         );
 
         let order_id = make_client(mock)
-            .place_order(TradingPair::new("BTC", "USDT"), 1.5, "cid-1")
+            .place_order(
+                TradingPair::new("BTC", "USDT"),
+                Decimal::from_str("1.5").unwrap(),
+                "cid-1",
+            )
             .await
             .unwrap();
 
@@ -93,7 +101,11 @@ mod tests {
         );
 
         let order_id = make_client(mock)
-            .place_order(TradingPair::new("BTC", "USDT"), -2.0, "cid-1")
+            .place_order(
+                TradingPair::new("BTC", "USDT"),
+                Decimal::from_str("-2.0").unwrap(),
+                "cid-1",
+            )
             .await
             .unwrap();
 
@@ -104,7 +116,11 @@ mod tests {
     async fn get_public_token_propagates_http_error() {
         let mock = mock_post_error::<KucoinAuthHeaders>();
         let err = make_client(mock)
-            .place_order(TradingPair::new("BTC", "USDT"), 1.5, "cid-1")
+            .place_order(
+                TradingPair::new("BTC", "USDT"),
+                Decimal::from_str("1.5").unwrap(),
+                "cid-1",
+            )
             .await
             .unwrap_err();
         assert_eq!(err.to_string(), "PostError");
@@ -114,7 +130,11 @@ mod tests {
     async fn get_public_token_errors_on_bad_json() {
         let mock = mock_post_bad_json::<KucoinAuthHeaders>();
         let err = make_client(mock)
-            .place_order(TradingPair::new("BTC", "USDT"), 1.5, "cid-1")
+            .place_order(
+                TradingPair::new("BTC", "USDT"),
+                Decimal::from_str("1.5").unwrap(),
+                "cid-1",
+            )
             .await
             .unwrap_err();
         assert_eq!(err.to_string(), "expected value at line 1 column 1");
@@ -131,7 +151,7 @@ mod tests {
                 "symbol": "{symbol}",
                 "type": "market",
                 "side": "{side}",
-                "size": {:.1}
+                "size": "{:.1}"
             }}"#,
             size
         )

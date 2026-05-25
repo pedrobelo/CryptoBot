@@ -2,8 +2,8 @@ use crate::exchanges::kucoin::rest_client::common::{KucoinResponse, OrderSide, O
 use crate::exchanges::kucoin::rest_client::RestClient;
 use crate::exchanges::network::rest::rest_http::HttpTransport;
 use crate::exchanges::types::TradingPair;
-use crate::exchanges::utils::serde_helpers::de_f64_str;
 use anyhow::Result;
+use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 
 impl<T: HttpTransport> RestClient<T> {
@@ -35,12 +35,12 @@ pub struct GetOrderResponse {
     pub symbol: String,
     pub r#type: OrderType,
     pub side: OrderSide,
-    #[serde(deserialize_with = "de_f64_str")]
-    pub deal_funds: f64,
-    #[serde(deserialize_with = "de_f64_str")]
-    pub deal_size: f64,
-    #[serde(deserialize_with = "de_f64_str")]
-    pub fee: f64,
+    #[serde(with = "rust_decimal::serde::str")]
+    pub deal_funds: Decimal,
+    #[serde(with = "rust_decimal::serde::str")]
+    pub deal_size: Decimal,
+    #[serde(with = "rust_decimal::serde::str")]
+    pub fee: Decimal,
     pub fee_currency: String,
     pub active: bool,
 }
@@ -54,6 +54,7 @@ mod tests {
         mock_get, mock_get_bad_json, mock_get_error,
     };
     use crate::exchanges::types::TradingPair;
+    use rust_decimal::Decimal;
 
     const ORDER_ID: &str = "5c52e11203aa677f33e493fb";
 
@@ -145,9 +146,9 @@ mod tests {
             symbol: "BTC-USDT".to_string(),
             r#type: OrderType::Market,
             side: OrderSide::Buy,
-            deal_funds: 0.0,
-            deal_size: 0.0,
-            fee: 0.0,
+            deal_funds: Decimal::ZERO,
+            deal_size: Decimal::ZERO,
+            fee: Decimal::ZERO,
             fee_currency: "USDT".to_string(),
             active: false,
         }

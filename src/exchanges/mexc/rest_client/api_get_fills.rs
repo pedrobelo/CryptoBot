@@ -3,8 +3,8 @@ use crate::exchanges::mexc::rest_client::RestClient;
 use crate::exchanges::network::rest::rest_http::HttpTransport;
 use crate::exchanges::types::TradingPair;
 use crate::exchanges::utils::rest_utils::get_timestamp;
-use crate::exchanges::utils::serde_helpers::de_f64_str;
 use anyhow::Result;
+use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 
 impl<T: HttpTransport> RestClient<T> {
@@ -37,20 +37,20 @@ struct GetTradesRequest {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct GetTradeResponse {
-    #[serde(deserialize_with = "de_f64_str")]
-    qty: f64,
-    #[serde(deserialize_with = "de_f64_str")]
-    quote_qty: f64,
-    #[serde(deserialize_with = "de_f64_str")]
-    commission: f64,
+    #[serde(with = "rust_decimal::serde::str")]
+    qty: Decimal,
+    #[serde(with = "rust_decimal::serde::str")]
+    quote_qty: Decimal,
+    #[serde(with = "rust_decimal::serde::str")]
+    commission: Decimal,
     commission_asset: String,
 }
 
 #[derive(Debug, PartialEq)]
 pub struct TradeFill {
-    pub base_qty: f64,
-    pub quote_qty: f64,
-    pub commission: f64,
+    pub base_qty: Decimal,
+    pub quote_qty: Decimal,
+    pub commission: Decimal,
     pub commission_asset: String,
 }
 
@@ -73,7 +73,9 @@ mod tests {
         mock_get_bad_json, mock_get_custom_matcher, mock_get_error,
     };
     use crate::exchanges::types::TradingPair;
+    use rust_decimal::Decimal;
     use std::collections::HashMap;
+    use std::str::FromStr;
 
     const URL_START: &str =
         "https://api.mexc.com/api/v3/myTrades?symbol=BNBBTC&orderId=order123&timestamp=";
@@ -119,9 +121,9 @@ mod tests {
         assert_eq!(
             fills,
             vec![TradeFill {
-                base_qty: 12.0,
-                quote_qty: 48.000012,
-                commission: 10.1,
+                base_qty: Decimal::from_str("12.0").unwrap(),
+                quote_qty: Decimal::from_str("48.000012").unwrap(),
+                commission: Decimal::from_str("10.1").unwrap(),
                 commission_asset: "BNB".to_string(),
             }]
         );

@@ -7,16 +7,10 @@ pub mod top_of_books;
 
 #[derive(Debug)]
 pub struct OrderResult {
-    pub base_qty: f64,
-    pub quote_qty: f64,
-    pub fee: f64,
+    pub base_qty: Decimal,
+    pub quote_qty: Decimal,
+    pub fee: Decimal,
     pub fee_currency: String,
-}
-
-pub struct Fill {
-    pub price: f64,
-    pub qty: f64,
-    pub timestamp: u64,
 }
 
 #[derive(Debug, Clone, Default, Eq, Hash, PartialEq)]
@@ -50,12 +44,4 @@ pub struct OrderLevel {
 pub struct TopOfBook {
     pub best_bid: OrderLevel,
     pub best_ask: OrderLevel,
-}
-
-pub struct SymbolDefinition {
-    pub base_min_quantity: f64,
-    pub quote_min_quantity: f64,
-
-    pub base_decimal_places: u16,
-    pub quote_decimal_places: u16,
 }
