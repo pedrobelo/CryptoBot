@@ -1,8 +1,8 @@
 use crate::exchanges::mexc::rest_client::common::BASE_URL;
 use crate::exchanges::mexc::rest_client::RestClient;
 use crate::exchanges::network::rest::rest_http::HttpTransport;
-use crate::exchanges::types::TradingPair;
 use crate::exchanges::utils::rest_utils::get_timestamp;
+use crate::types::trading_pair::TradingPair;
 use anyhow::Result;
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
@@ -72,7 +72,7 @@ mod tests {
     use crate::exchanges::network::rest::rest_test_utils::{
         mock_get_bad_json, mock_get_custom_matcher, mock_get_error,
     };
-    use crate::exchanges::types::TradingPair;
+    use crate::types::trading_pair::TradingPair;
     use rust_decimal::Decimal;
     use std::collections::HashMap;
     use std::str::FromStr;

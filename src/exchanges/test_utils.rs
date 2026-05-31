@@ -1,5 +1,5 @@
 use crate::exchanges::types::top_of_book::{PriceLevel, TopOfBook};
-use crate::exchanges::types::TradingPair;
+use crate::types::trading_pair::TradingPair;
 use rust_decimal::prelude::FromPrimitive;
 use rust_decimal::Decimal;
 

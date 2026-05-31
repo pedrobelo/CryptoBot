@@ -1,7 +1,7 @@
 use crate::exchanges::mexc::rest_client::RestClient;
 use crate::exchanges::network::rest::rest_http::MockHttpTransport;
-use crate::exchanges::types::TradingPair;
 use crate::exchanges::utils::pairs_converter::PairsConverter;
+use crate::types::trading_pair::TradingPair;
 
 pub const API_KEY: &str = "test_api_key";
 

@@ -1,7 +1,7 @@
 use crate::exchanges::kucoin::rest_client::common::{KucoinResponse, OrderSide, OrderType};
 use crate::exchanges::kucoin::rest_client::RestClient;
 use crate::exchanges::network::rest::rest_http::HttpTransport;
-use crate::exchanges::types::TradingPair;
+use crate::types::trading_pair::TradingPair;
 use anyhow::Result;
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
@@ -53,7 +53,7 @@ mod tests {
     use crate::exchanges::network::rest::rest_test_utils::{
         mock_get, mock_get_bad_json, mock_get_error,
     };
-    use crate::exchanges::types::TradingPair;
+    use crate::types::trading_pair::TradingPair;
     use rust_decimal::Decimal;
 
     const ORDER_ID: &str = "5c52e11203aa677f33e493fb";

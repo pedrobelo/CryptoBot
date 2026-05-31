@@ -1,9 +1,9 @@
 use crate::exchanges::kucoin::rest_client::common::KucoinAuthHeaders;
 use crate::exchanges::kucoin::rest_client::RestClient;
 use crate::exchanges::network::rest::rest_http::MockHttpTransport;
-use crate::exchanges::types::TradingPair;
 use crate::exchanges::utils::pairs_converter::PairsConverter;
 use crate::exchanges::utils::rest_utils::get_timestamp;
+use crate::types::trading_pair::TradingPair;
 
 pub fn get_auth_headers() -> KucoinAuthHeaders {
     KucoinAuthHeaders {

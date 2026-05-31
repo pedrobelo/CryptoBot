@@ -134,7 +134,7 @@ mod tests {
     use crate::exchanges::network::types::WsMessage;
     use crate::exchanges::test_utils::{test_create_pair, test_create_tob_snapshot};
     use crate::exchanges::types::top_of_books::{create_top_of_books, TopOfBooksReader};
-    use crate::exchanges::types::TradingPair;
+    use crate::types::trading_pair::TradingPair;
     use std::collections::HashMap;
 
     const BTC: &str = "BTC";

@@ -1,4 +1,4 @@
-use crate::exchanges::types::TradingPair;
+use crate::types::trading_pair::TradingPair;
 use anyhow::{anyhow, Result};
 use std::collections::HashMap;
 

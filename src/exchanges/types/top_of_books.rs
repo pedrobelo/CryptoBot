@@ -2,7 +2,7 @@ use crate::exchanges::types::top_of_book::{
     create_top_of_book, AtomicTopOfBookError, TopOfBook, TopOfBookReader, TopOfBookWriter,
 };
 use crate::exchanges::types::top_of_books::TopOfBooksError::UnrecognizedTradingPair;
-use crate::exchanges::types::TradingPair;
+use crate::types::trading_pair::TradingPair;
 use anyhow::Result;
 use std::collections::HashMap;
 use thiserror::Error;
