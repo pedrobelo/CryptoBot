@@ -1,8 +1,11 @@
 use crate::exchanges::network::rest::rest_http::HttpTransport;
 use crate::exchanges::utils::pairs_converter::PairsConverter;
 
+mod api_get_accounts;
+mod api_get_fees;
 mod api_get_order_by_id;
 mod api_get_public_token;
+mod api_get_symbols;
 mod api_place_order;
 mod common;
 #[cfg(test)]

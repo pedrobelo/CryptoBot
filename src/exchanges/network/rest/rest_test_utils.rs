@@ -19,6 +19,24 @@ pub fn mock_get<H: PartialEq + Serialize + Send + 'static + Debug>(
     mock
 }
 
+pub fn mock_get_sequence<H: PartialEq + Serialize + Send + 'static + Debug>(
+    calls: Vec<(String, H, String)>,
+) -> MockHttpTransport {
+    let mut mock = MockHttpTransport::new();
+    let mut seq = mockall::Sequence::new();
+
+    for (expected_url, expected_headers, response) in calls {
+        mock.expect_get()
+            .withf(move |actual_url, actual_headers| {
+                actual_url == expected_url && actual_headers == &expected_headers
+            })
+            .returning(move |_, _: H| Ok(response.clone()))
+            .once()
+            .in_sequence(&mut seq); // ← enforces call order
+    }
+    mock
+}
+
 pub fn mock_get_custom_matcher<H: PartialEq + Serialize + Send + 'static + Debug, F>(
     matcher: F,
     response: String,
@@ -30,6 +48,21 @@ where
     mock.expect_get()
         .withf(move |actual_url, actual_headers| matcher(actual_url, actual_headers))
         .returning(move |_, _: H| Ok(response.clone()));
+    mock
+}
+
+pub fn mock_get_sequence_custom_matcher<H: PartialEq + Serialize + Send + 'static + Debug>(
+    calls: Vec<(Box<dyn Fn(&str, &H) -> bool + Send>, String)>,
+) -> MockHttpTransport {
+    let mut mock = MockHttpTransport::new();
+    let mut seq = mockall::Sequence::new();
+    for (matcher, response) in calls {
+        mock.expect_get()
+            .withf(move |actual_url, actual_headers| matcher(actual_url, actual_headers))
+            .returning(move |_, _: H| Ok(response.clone()))
+            .once()
+            .in_sequence(&mut seq);
+    }
     mock
 }
 

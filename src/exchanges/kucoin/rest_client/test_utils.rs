@@ -16,11 +16,37 @@ pub fn get_auth_headers() -> KucoinAuthHeaders {
 }
 
 pub fn make_client(mock: MockHttpTransport) -> RestClient<MockHttpTransport> {
+    make_client_with_custom_trading_pairs(
+        mock,
+        &vec![
+            TradingPair::new("BTC", "USDT"),
+            TradingPair::new("ETH", "USDT"),
+            TradingPair::new("AAA", "USDT"),
+            TradingPair::new("BBB", "USDT"),
+            TradingPair::new("CCC", "USDT"),
+            TradingPair::new("DDD", "USDT"),
+            TradingPair::new("EEE", "USDT"),
+            TradingPair::new("FFF", "USDT"),
+            TradingPair::new("GGG", "USDT"),
+            TradingPair::new("HHH", "USDT"),
+            TradingPair::new("III", "USDT"),
+            TradingPair::new("JJJ", "USDT"),
+            TradingPair::new("KKK", "USDT"),
+            TradingPair::new("VET", "USDT"),
+            TradingPair::new("XLM", "USDT"),
+        ],
+    )
+}
+
+pub fn make_client_with_custom_trading_pairs(
+    mock: MockHttpTransport,
+    pairs: &[TradingPair],
+) -> RestClient<MockHttpTransport> {
     RestClient::new(
         "key".to_string(),
         "secret".to_string(),
         "passphrase".to_string(),
-        PairsConverter::new(&*vec![TradingPair::new("BTC", "USDT")], "-"),
+        PairsConverter::new(pairs, "-"),
         mock,
     )
 }

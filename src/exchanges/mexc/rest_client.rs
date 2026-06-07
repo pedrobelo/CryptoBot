@@ -1,4 +1,7 @@
+mod api_get_account_info;
+mod api_get_exchange_information;
 mod api_get_fills;
+mod api_get_symbol_commission;
 mod api_is_order_complete;
 mod api_place_order;
 mod common;

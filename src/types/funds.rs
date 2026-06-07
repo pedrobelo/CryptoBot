@@ -1,6 +1,7 @@
 use rust_decimal::Decimal;
 
-struct Funds {
-    free: Decimal,
-    locked: Decimal,
+#[derive(Debug, PartialEq)]
+pub struct Funds {
+    pub free: Decimal,
+    pub locked: Decimal,
 }
