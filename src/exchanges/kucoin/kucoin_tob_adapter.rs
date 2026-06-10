@@ -173,13 +173,7 @@ mod tests {
         let adapter = KucoinTobAdapter::new(
             writer,
             pairs_converter.clone(),
-            RestClient::new(
-                "".into(),
-                "".into(),
-                "".into(),
-                pairs_converter,
-                mock_transport,
-            ),
+            RestClient::new("".into(), "".into(), "".into(), mock_transport),
         );
         (reader, adapter)
     }

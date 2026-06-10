@@ -2,7 +2,6 @@ use crate::exchanges::kucoin::rest_client::common::KucoinResponse;
 use crate::exchanges::kucoin::rest_client::RestClient;
 use crate::exchanges::network::rest::rest_http::HttpTransport;
 use crate::types::pair_definition::TradingFees;
-use crate::types::trading_pair::TradingPair;
 use anyhow::Result;
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
@@ -13,10 +12,7 @@ use std::collections::HashMap;
  */
 
 impl<T: HttpTransport> RestClient<T> {
-    pub async fn get_fees(&self) -> Result<HashMap<TradingPair, TradingFees>> {
-        let mut symbols = self.pairs_converter.get_all_symbols();
-        symbols.sort();
-
+    pub async fn get_fees(&self, symbols: &[String]) -> Result<HashMap<String, TradingFees>> {
         let mut result = HashMap::with_capacity(symbols.len());
 
         for chunk in symbols.chunks(10) {
@@ -27,9 +23,8 @@ impl<T: HttpTransport> RestClient<T> {
             let res: KucoinResponse<Vec<TradeFeeEntry>> = self.signed_get(path, &query).await?;
 
             for entry in res.data {
-                let pair = self.pairs_converter.get_pair(&entry.symbol)?;
                 result.insert(
-                    pair,
+                    entry.symbol,
                     TradingFees {
                         taker_fee: entry.taker_fee_rate,
                     },
@@ -62,41 +57,32 @@ struct TradeFeeEntry {
 mod tests {
     use super::*;
     use crate::exchanges::kucoin::rest_client::common::KucoinAuthHeaders;
-    use crate::exchanges::kucoin::rest_client::test_utils::{
-        get_auth_headers, make_client_with_custom_trading_pairs,
-    };
+    use crate::exchanges::kucoin::rest_client::test_utils::{get_auth_headers, make_client};
     use crate::exchanges::network::rest::rest_test_utils::{
         mock_get, mock_get_bad_json, mock_get_error, mock_get_sequence,
     };
-    use crate::types::trading_pair::TradingPair;
     use rust_decimal_macros::dec;
 
     #[tokio::test]
     async fn get_trade_fees_sends_correct_request_and_returns_fees() {
-        let pairs = vec![
-            TradingPair::new("BTC", "USDT"),
-            TradingPair::new("ETH", "USDT"),
-        ];
+        let pairs = vec!["BTC-USDT".to_string(), "ETH-USDT".to_string()];
         let mock = mock_get(
             "https://api.kucoin.com/api/v1/trade-fees?symbols=BTC-USDT%2CETH-USDT".to_string(),
             get_auth_headers(),
             get_trade_fees_response(),
         );
 
-        let fees = make_client_with_custom_trading_pairs(mock, &pairs)
-            .get_fees()
-            .await
-            .unwrap();
+        let fees = make_client(mock).get_fees(&pairs).await.unwrap();
 
-        let expected: HashMap<TradingPair, TradingFees> = HashMap::from([
+        let expected: HashMap<String, TradingFees> = HashMap::from([
             (
-                TradingPair::new("BTC", "USDT"),
+                "BTC-USDT".to_string(),
                 TradingFees {
                     taker_fee: dec!(0.001),
                 },
             ),
             (
-                TradingPair::new("ETH", "USDT"),
+                "ETH-USDT".to_string(),
                 TradingFees {
                     taker_fee: dec!(0.002),
                 },
@@ -108,12 +94,19 @@ mod tests {
 
     #[tokio::test]
     async fn get_trade_fees_chunks_more_than_10_symbols() {
-        let pairs: Vec<TradingPair> = [
-            "AAA", "BBB", "CCC", "DDD", "EEE", "FFF", "GGG", "HHH", "III", "JJJ", "KKK",
-        ]
-        .iter()
-        .map(|s| TradingPair::new(s, "USDT"))
-        .collect();
+        let pairs: Vec<String> = vec![
+            "AAA-USDT".to_string(),
+            "BBB-USDT".to_string(),
+            "CCC-USDT".to_string(),
+            "DDD-USDT".to_string(),
+            "EEE-USDT".to_string(),
+            "FFF-USDT".to_string(),
+            "GGG-USDT".to_string(),
+            "HHH-USDT".to_string(),
+            "III-USDT".to_string(),
+            "JJJ-USDT".to_string(),
+            "KKK-USDT".to_string(),
+        ];
 
         let mock = mock_get_sequence(vec![
             (
@@ -128,18 +121,24 @@ mod tests {
             ),
         ]);
 
-        let fees = make_client_with_custom_trading_pairs(mock, &pairs)
-            .get_fees()
-            .await
-            .unwrap();
+        let fees = make_client(mock).get_fees(&pairs).await.unwrap();
 
-        let mut expected: HashMap<TradingPair, TradingFees> = [
-            "AAA", "BBB", "CCC", "DDD", "EEE", "FFF", "GGG", "HHH", "III", "JJJ",
+        let mut expected: HashMap<String, TradingFees> = [
+            "AAA-USDT".to_string(),
+            "BBB-USDT".to_string(),
+            "CCC-USDT".to_string(),
+            "DDD-USDT".to_string(),
+            "EEE-USDT".to_string(),
+            "FFF-USDT".to_string(),
+            "GGG-USDT".to_string(),
+            "HHH-USDT".to_string(),
+            "III-USDT".to_string(),
+            "JJJ-USDT".to_string(),
         ]
         .iter()
         .map(|s| {
             (
-                TradingPair::new(s, "USDT"),
+                s.clone(),
                 TradingFees {
                     taker_fee: dec!(0.001),
                 },
@@ -147,7 +146,7 @@ mod tests {
         })
         .collect();
         expected.insert(
-            TradingPair::new("KKK", "USDT"),
+            "KKK-USDT".to_string(),
             TradingFees {
                 taker_fee: dec!(0.002),
             },
@@ -159,8 +158,8 @@ mod tests {
     #[tokio::test]
     async fn get_trade_fees_propagates_http_error() {
         let mock = mock_get_error::<KucoinAuthHeaders>();
-        let err = make_client_with_custom_trading_pairs(mock, &[TradingPair::new("BTC", "USDT")])
-            .get_fees()
+        let err = make_client(mock)
+            .get_fees(&vec!["BTC-USDT".to_string()])
             .await
             .unwrap_err();
         assert_eq!(err.to_string(), "GetError");
@@ -169,8 +168,8 @@ mod tests {
     #[tokio::test]
     async fn get_trade_fees_errors_on_bad_json() {
         let mock = mock_get_bad_json::<KucoinAuthHeaders>();
-        let err = make_client_with_custom_trading_pairs(mock, &[TradingPair::new("BTC", "USDT")])
-            .get_fees()
+        let err = make_client(mock)
+            .get_fees(&vec!["BTC-USDT".to_string()])
             .await
             .unwrap_err();
         assert_eq!(err.to_string(), "expected value at line 1 column 1");

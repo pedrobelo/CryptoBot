@@ -6,14 +6,16 @@ use crate::types::trading_pair::TradingPair;
 use anyhow::Result;
 use rust_decimal::Decimal;
 use serde::Deserialize;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /**
  * URL: https://www.kucoin.com/docs-new/rest/spot-trading/market-data/get-all-symbols
  */
 
 impl<T: HttpTransport> RestClient<T> {
-    pub async fn get_all_symbols(&self) -> Result<HashMap<TradingPair, TradingConstraints>> {
+    pub async fn get_all_symbols(
+        &self,
+    ) -> Result<HashSet<(String, TradingPair, TradingConstraints)>> {
         let path = format!("{}/api/v2/symbols", KUCOIN_BASE_URL);
 
         let res: String = self
@@ -27,11 +29,10 @@ impl<T: HttpTransport> RestClient<T> {
             .into_iter()
             // Skip symbols that are not currently open for trading.
             .filter(|entry| entry.enable_trading)
-            .filter(|entry| !self.pairs_converter.get_pair(&entry.symbol).is_err())
             .map(|entry| {
-                println!("{:#?}", entry.symbol);
                 (
-                    self.pairs_converter.get_pair(&entry.symbol).unwrap(),
+                    entry.symbol,
+                    TradingPair::new(&entry.base_currency, &entry.quote_currency),
                     TradingConstraints {
                         base_min_size: entry.base_min_size,
                         quote_min_size: entry.quote_min_size,
@@ -50,6 +51,8 @@ impl<T: HttpTransport> RestClient<T> {
 #[serde(rename_all = "camelCase")]
 struct SymbolEntry {
     pub symbol: String,
+    pub base_currency: String,
+    pub quote_currency: String,
     pub enable_trading: bool,
     #[serde(with = "rust_decimal::serde::str")]
     pub base_min_size: Decimal,
@@ -73,7 +76,7 @@ mod tests {
     use crate::types::pair_definition::TradingConstraints;
     use crate::types::trading_pair::TradingPair;
     use rust_decimal_macros::dec;
-    use std::collections::HashMap;
+    use std::collections::{HashMap, HashSet};
 
     #[tokio::test]
     async fn get_all_symbols_sends_correct_request_and_returns_symbol_info() {
@@ -85,43 +88,29 @@ mod tests {
 
         let symbols = make_client(mock).get_all_symbols().await.unwrap();
 
-        // "VET-USDT" has enableTrading: false and must be excluded.
-        assert_eq!(symbols.len(), 2);
-        assert_eq!(
-            symbols[&TradingPair::new("BTC", "USDT")],
-            TradingConstraints {
-                base_min_size: dec!(0.00001),
-                quote_min_size: dec!(0.1),
-                base_increment: dec!(0.00000001),
-                quote_increment: dec!(0.000001),
-            }
-        );
-        assert_eq!(
-            symbols[&TradingPair::new("XLM", "USDT")],
-            TradingConstraints {
-                base_min_size: dec!(0.1),
-                quote_min_size: dec!(0.01),
-                base_increment: dec!(0.0001),
-                quote_increment: dec!(0.000001),
-            }
-        );
-        assert!(!symbols.contains_key(&TradingPair::new("VET", "USDT")));
-    }
-
-    #[tokio::test]
-    async fn get_all_symbols_excludes_unrecognized_pairs() {
-        let mock = mock_get(
-            "https://api.kucoin.com/api/v2/symbols".to_string(),
-            HashMap::<String, String>::new(),
-            get_symbols_with_unknown_pair_response(),
-        );
-
-        let symbols = make_client(mock).get_all_symbols().await.unwrap();
-
-        // "UNKNOWN-USDT" is tradeable but not in the pairs converter; it must be silently dropped.
-        assert!(!symbols.contains_key(&TradingPair::new("UNKNOWN", "USDT")));
-        // Known pairs still come through.
-        assert!(symbols.contains_key(&TradingPair::new("BTC", "USDT")));
+        let expected = HashSet::from([
+            (
+                "BTC-USDT".to_string(),
+                TradingPair::new("BTC", "USDT"),
+                TradingConstraints {
+                    base_min_size: dec!(0.00001),
+                    quote_min_size: dec!(0.1),
+                    base_increment: dec!(0.00000001),
+                    quote_increment: dec!(0.000001),
+                },
+            ),
+            (
+                "XLM-USDT".to_string(),
+                TradingPair::new("XLM", "USDT"),
+                TradingConstraints {
+                    base_min_size: dec!(0.1),
+                    quote_min_size: dec!(0.01),
+                    base_increment: dec!(0.0001),
+                    quote_increment: dec!(0.000001),
+                },
+            ),
+        ]);
+        assert_eq!(symbols, expected);
     }
 
     #[tokio::test]

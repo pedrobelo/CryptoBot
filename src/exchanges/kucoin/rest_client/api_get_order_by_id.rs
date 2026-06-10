@@ -1,7 +1,6 @@
 use crate::exchanges::kucoin::rest_client::common::{KucoinResponse, OrderSide, OrderType};
 use crate::exchanges::kucoin::rest_client::RestClient;
 use crate::exchanges::network::rest::rest_http::HttpTransport;
-use crate::types::trading_pair::TradingPair;
 use anyhow::Result;
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
@@ -10,11 +9,11 @@ impl<T: HttpTransport> RestClient<T> {
     pub async fn get_order_by_id(
         &self,
         order_id: &str,
-        trading_pair: &TradingPair,
+        trading_pair: &str,
     ) -> Result<GetOrderResponse> {
         let path = format!("/api/v1/hf/orders/{}", order_id);
         let query = GetOrderRequest {
-            symbol: self.pairs_converter.get_pair_as_str(trading_pair)?,
+            symbol: trading_pair.to_string(),
         };
 
         let res: KucoinResponse<GetOrderResponse> = self.signed_get(&path, &query).await?;
@@ -53,7 +52,6 @@ mod tests {
     use crate::exchanges::network::rest::rest_test_utils::{
         mock_get, mock_get_bad_json, mock_get_error,
     };
-    use crate::types::trading_pair::TradingPair;
     use rust_decimal::Decimal;
 
     const ORDER_ID: &str = "5c52e11203aa677f33e493fb";
@@ -67,7 +65,7 @@ mod tests {
         );
 
         let order = make_client(mock)
-            .get_order_by_id(ORDER_ID, &TradingPair::new("BTC", "USDT"))
+            .get_order_by_id(ORDER_ID, "BTC-USDT")
             .await
             .unwrap();
 
@@ -78,7 +76,7 @@ mod tests {
     async fn get_public_token_propagates_http_error() {
         let mock = mock_get_error::<KucoinAuthHeaders>();
         let err = make_client(mock)
-            .get_order_by_id(ORDER_ID, &TradingPair::new("BTC", "USDT"))
+            .get_order_by_id(ORDER_ID, "BTC-USDT")
             .await
             .unwrap_err();
         assert_eq!(err.to_string(), "GetError");
@@ -88,7 +86,7 @@ mod tests {
     async fn get_public_token_errors_on_bad_json() {
         let mock = mock_get_bad_json::<KucoinAuthHeaders>();
         let err = make_client(mock)
-            .get_order_by_id(ORDER_ID, &TradingPair::new("BTC", "USDT"))
+            .get_order_by_id(ORDER_ID, "BTC-USDT")
             .await
             .unwrap_err();
         assert_eq!(err.to_string(), "expected value at line 1 column 1");
