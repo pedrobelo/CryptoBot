@@ -6,12 +6,12 @@ use crate::types::trading_pair::TradingPair;
 use anyhow::Result;
 use rust_decimal::Decimal;
 use serde::Deserialize;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 impl<T: HttpTransport> RestClient<T> {
     pub async fn get_exchange_information(
         &self,
-    ) -> Result<HashMap<TradingPair, TradingConstraints>> {
+    ) -> Result<HashSet<(String, TradingPair, TradingConstraints)>> {
         let res: String = self
             .transport
             .get(
@@ -21,13 +21,13 @@ impl<T: HttpTransport> RestClient<T> {
             .await?;
         let parsed: ExchangeInformation = serde_json::from_str(&res)?;
 
-        let symbols = parsed
+        let symbols: HashSet<(String, TradingPair, TradingConstraints)> = parsed
             .symbols
             .into_iter()
-            .filter(|entry| !self.pairs_converter.get_pair(&entry.symbol).is_err())
             .map(|entry| {
                 (
-                    self.pairs_converter.get_pair(&entry.symbol).unwrap(),
+                    entry.symbol.to_string(),
+                    TradingPair::new(&*entry.base_asset, &*entry.quote_asset),
                     TradingConstraints {
                         base_min_size: entry.base_size_precision,
                         quote_min_size: entry.quote_amount_precision,
@@ -52,6 +52,8 @@ struct ExchangeInformation {
 #[serde(rename_all = "camelCase")]
 struct SymbolEntry {
     symbol: String,
+    base_asset: String,
+    quote_asset: String,
     #[serde(with = "rust_decimal::serde::str")]
     base_size_precision: Decimal,
     #[serde(with = "rust_decimal::serde::str")]
@@ -69,7 +71,7 @@ mod tests {
     use crate::types::pair_definition::TradingConstraints;
     use crate::types::trading_pair::TradingPair;
     use rust_decimal_macros::dec;
-    use std::collections::HashMap;
+    use std::collections::{HashMap, HashSet};
 
     const URL: &str = "https://api.mexc.com/api/v3/exchangeInfo";
 
@@ -85,45 +87,29 @@ mod tests {
 
         let symbols = make_client(mock).get_exchange_information().await.unwrap();
 
-        assert_eq!(symbols.len(), 2);
-        assert_eq!(
-            symbols[&TradingPair::new("BTC", "USDT")],
-            TradingConstraints {
-                base_min_size: dec!(0.000001),
-                quote_min_size: dec!(1),
-                base_increment: dec!(0.00000001), // Decimal::new(1, 8)
-                quote_increment: dec!(0.01),      // Decimal::new(1, 2)
-            }
-        );
-        assert_eq!(
-            symbols[&TradingPair::new("ETH", "USDT")],
-            TradingConstraints {
-                base_min_size: dec!(0.00001),
-                quote_min_size: dec!(0.1),
-                base_increment: dec!(0.00000001), // Decimal::new(1, 8)
-                quote_increment: dec!(0.01),      // Decimal::new(1, 2)
-            }
-        );
-    }
-
-    #[tokio::test]
-    async fn get_exchange_information_excludes_unrecognized_pairs() {
-        let mock = mock_get_custom_matcher(
-            |url, _ct: &HashMap<String, String>| {
-                assert_eq!(url, URL);
-                true
-            },
-            get_exchange_information_with_unknown_pair_response(),
-        );
-
-        let symbols = make_client(mock).get_exchange_information().await.unwrap();
-
-        // "UNKNOWNUSDT" is present in the response but not known to the pairs
-        // converter, so it must be silently dropped.
-        assert!(!symbols.contains_key(&TradingPair::new("UNKNOWN", "USDT")));
-        // Known pairs still come through.
-        assert!(symbols.contains_key(&TradingPair::new("BTC", "USDT")));
-        assert_eq!(symbols.len(), 1);
+        let expected = HashSet::from([
+            (
+                "BTCUSDT".to_string(),
+                TradingPair::new("BTC", "USDT"),
+                TradingConstraints {
+                    base_min_size: dec!(0.000001),
+                    quote_min_size: dec!(1),
+                    base_increment: dec!(0.00000001), // Decimal::new(1, 8)
+                    quote_increment: dec!(0.01),      // Decimal::new(1, 2)
+                },
+            ),
+            (
+                "ETHUSDT".to_string(),
+                TradingPair::new("ETH", "USDT"),
+                TradingConstraints {
+                    base_min_size: dec!(0.00001),
+                    quote_min_size: dec!(0.1),
+                    base_increment: dec!(0.00000001), // Decimal::new(1, 8)
+                    quote_increment: dec!(0.01),      // Decimal::new(1, 2)
+                },
+            ),
+        ]);
+        assert_eq!(symbols, expected);
     }
 
     #[tokio::test]

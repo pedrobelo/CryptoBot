@@ -2,7 +2,6 @@ use crate::exchanges::mexc::rest_client::common::{OrderSide, OrderType, BASE_URL
 use crate::exchanges::mexc::rest_client::RestClient;
 use crate::exchanges::network::rest::rest_http::HttpTransport;
 use crate::exchanges::utils::rest_utils::get_timestamp;
-use crate::types::trading_pair::TradingPair;
 use anyhow::Result;
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
@@ -11,7 +10,7 @@ use serde::{Deserialize, Serialize};
 impl<T: HttpTransport> RestClient<T> {
     pub async fn place_order(
         &self,
-        trading_pair: TradingPair,
+        symbol: &str,
         quantity: Decimal,
         client_order_id: &str,
     ) -> Result<String> {
@@ -22,7 +21,7 @@ impl<T: HttpTransport> RestClient<T> {
         };
 
         let req = PlaceOrderRequest {
-            symbol: self.pairs_converter.get_pair_as_str(&trading_pair)?,
+            symbol: symbol.to_string(),
             side,
             r#type: OrderType::Market,
             quantity,
@@ -63,7 +62,6 @@ mod tests {
     use crate::exchanges::network::rest::rest_test_utils::{
         mock_post_bad_json, mock_post_custom_matcher, mock_post_error,
     };
-    use crate::types::trading_pair::TradingPair;
     use rust_decimal::Decimal;
     use std::collections::HashMap;
     use std::str::FromStr;
@@ -104,11 +102,7 @@ mod tests {
         );
 
         let order_id = make_client(mock)
-            .place_order(
-                TradingPair::new("MX", "USDT"),
-                Decimal::from_str("50.0").unwrap(),
-                "my-order-id",
-            )
+            .place_order("MXUSDT", Decimal::from_str("50.0").unwrap(), "my-order-id")
             .await
             .unwrap();
 
@@ -127,11 +121,7 @@ mod tests {
         );
 
         make_client(mock)
-            .place_order(
-                TradingPair::new("MX", "USDT"),
-                Decimal::from_str("-50.0").unwrap(),
-                "",
-            )
+            .place_order("MXUSDT", Decimal::from_str("-50.0").unwrap(), "")
             .await
             .unwrap();
     }
@@ -141,11 +131,7 @@ mod tests {
         let mock = mock_post_error::<HashMap<String, String>>();
 
         let err = make_client(mock)
-            .place_order(
-                TradingPair::new("MX", "USDT"),
-                Decimal::from_str("10.0").unwrap(),
-                "",
-            )
+            .place_order("MXUSDT", Decimal::from_str("10.0").unwrap(), "")
             .await
             .unwrap_err();
 
@@ -157,11 +143,7 @@ mod tests {
         let mock = mock_post_bad_json::<HashMap<String, String>>();
 
         let err = make_client(mock)
-            .place_order(
-                TradingPair::new("MX", "USDT"),
-                Decimal::from_str("10.0").unwrap(),
-                "",
-            )
+            .place_order("MXUSDT", Decimal::from_str("10.0").unwrap(), "")
             .await
             .unwrap_err();
 

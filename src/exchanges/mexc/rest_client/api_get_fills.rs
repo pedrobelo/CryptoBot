@@ -2,19 +2,14 @@ use crate::exchanges::mexc::rest_client::common::BASE_URL;
 use crate::exchanges::mexc::rest_client::RestClient;
 use crate::exchanges::network::rest::rest_http::HttpTransport;
 use crate::exchanges::utils::rest_utils::get_timestamp;
-use crate::types::trading_pair::TradingPair;
 use anyhow::Result;
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 
 impl<T: HttpTransport> RestClient<T> {
-    pub async fn get_fills(
-        &self,
-        trading_pair: &TradingPair,
-        order_id: &str,
-    ) -> Result<Vec<TradeFill>> {
+    pub async fn get_fills(&self, symbol: &str, order_id: &str) -> Result<Vec<TradeFill>> {
         let req = GetTradesRequest {
-            symbol: self.pairs_converter.get_pair_as_str(trading_pair)?,
+            symbol: symbol.to_string(),
             order_id: order_id.to_string(),
             timestamp: get_timestamp(),
         };
@@ -72,7 +67,6 @@ mod tests {
     use crate::exchanges::network::rest::rest_test_utils::{
         mock_get_bad_json, mock_get_custom_matcher, mock_get_error,
     };
-    use crate::types::trading_pair::TradingPair;
     use rust_decimal::Decimal;
     use std::collections::HashMap;
     use std::str::FromStr;
@@ -114,7 +108,7 @@ mod tests {
         );
 
         let fills = make_client(mock)
-            .get_fills(&TradingPair::new("BNB", "BTC"), "order123")
+            .get_fills("BNBBTC", "order123")
             .await
             .unwrap();
 
@@ -134,7 +128,7 @@ mod tests {
         let mock = mock_get_error::<HashMap<String, String>>();
 
         let err = make_client(mock)
-            .get_fills(&TradingPair::new("BNB", "BTC"), "order123")
+            .get_fills("BNBBTC", "order123")
             .await
             .unwrap_err();
 
@@ -146,7 +140,7 @@ mod tests {
         let mock = mock_get_bad_json::<HashMap<String, String>>();
 
         let err = make_client(mock)
-            .get_fills(&TradingPair::new("BNB", "BTC"), "order123")
+            .get_fills("BNBBTC", "order123")
             .await
             .unwrap_err();
 

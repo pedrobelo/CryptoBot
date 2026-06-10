@@ -2,18 +2,13 @@ use crate::exchanges::mexc::rest_client::common::BASE_URL;
 use crate::exchanges::mexc::rest_client::RestClient;
 use crate::exchanges::network::rest::rest_http::HttpTransport;
 use crate::exchanges::utils::rest_utils::get_timestamp;
-use crate::types::trading_pair::TradingPair;
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
 impl<T: HttpTransport> RestClient<T> {
-    pub async fn is_order_complete(
-        &self,
-        trading_pair: &TradingPair,
-        order_id: &str,
-    ) -> Result<bool> {
+    pub async fn is_order_complete(&self, symbol: &str, order_id: &str) -> Result<bool> {
         let req = GetOrderRequest {
-            symbol: self.pairs_converter.get_pair_as_str(&trading_pair)?,
+            symbol: symbol.to_string(),
             order_id: order_id.to_string(),
             timestamp: get_timestamp(),
         };
@@ -48,7 +43,6 @@ mod tests {
     use crate::exchanges::network::rest::rest_test_utils::{
         mock_get_bad_json, mock_get_custom_matcher, mock_get_error,
     };
-    use crate::types::trading_pair::TradingPair;
     use std::collections::HashMap;
 
     const URL_START: &str =
@@ -74,7 +68,7 @@ mod tests {
 
         assert!(
             make_client(mock)
-                .is_order_complete(&TradingPair::new("MX", "USDT"), "order123")
+                .is_order_complete("MXUSDT", "order123")
                 .await
                 .unwrap()
         );
@@ -90,7 +84,7 @@ mod tests {
 
             assert!(
                 make_client(mock)
-                    .is_order_complete(&TradingPair::new("MX", "USDT"), "order123")
+                    .is_order_complete("MXUSDT", "order123")
                     .await
                     .unwrap(),
                 "expected true for status {status}"
@@ -108,7 +102,7 @@ mod tests {
 
             assert!(
                 !make_client(mock)
-                    .is_order_complete(&TradingPair::new("MX", "USDT"), "order123")
+                    .is_order_complete("MXUSDT", "order123")
                     .await
                     .unwrap(),
                 "expected false for status {status}"
@@ -121,7 +115,7 @@ mod tests {
         let mock = mock_get_error::<HashMap<String, String>>();
 
         let err = make_client(mock)
-            .is_order_complete(&TradingPair::new("MX", "USDT"), "order123")
+            .is_order_complete("MXUSDT", "order123")
             .await
             .unwrap_err();
 
@@ -133,7 +127,7 @@ mod tests {
         let mock = mock_get_bad_json::<HashMap<String, String>>();
 
         let err = make_client(mock)
-            .is_order_complete(&TradingPair::new("MX", "USDT"), "order123")
+            .is_order_complete("MXUSDT", "order123")
             .await
             .unwrap_err();
 
