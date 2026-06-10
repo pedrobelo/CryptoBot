@@ -5,7 +5,7 @@ pub struct TradingFees {
     pub taker_fee: Decimal,
 }
 
-#[derive(Debug, PartialEq, Clone)]
+#[derive(Debug, PartialEq, Clone, Eq, Hash)]
 pub struct TradingConstraints {
     pub base_min_size: Decimal,
     pub quote_min_size: Decimal,
