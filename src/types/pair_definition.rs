@@ -1,11 +1,11 @@
 use rust_decimal::Decimal;
 
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub struct TradingFees {
     pub taker_fee: Decimal,
 }
 
-#[derive(Debug, PartialEq, Clone, Eq, Hash)]
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub struct TradingConstraints {
     pub base_min_size: Decimal,
     pub quote_min_size: Decimal,
@@ -13,8 +13,9 @@ pub struct TradingConstraints {
     pub quote_increment: Decimal,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub struct PairDefinition {
+    pub symbol: String,
     pub fees: TradingFees,
     pub constraints: TradingConstraints,
 }

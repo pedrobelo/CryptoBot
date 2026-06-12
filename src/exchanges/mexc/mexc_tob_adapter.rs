@@ -107,7 +107,7 @@ mod tests {
         PublicAggreBookTickerV3Api, PushDataV3ApiWrapper,
     };
     use crate::exchanges::network::types::WsMessage;
-    use crate::exchanges::test_utils::{test_create_pair, test_create_tob_snapshot};
+    use crate::exchanges::test_utils::{test_create_pairs_converter, test_create_tob_snapshot};
     use crate::exchanges::types::top_of_books::{create_top_of_books, TopOfBooksReader};
     use crate::types::trading_pair::TradingPair;
     use prost::Message;
@@ -119,9 +119,9 @@ mod tests {
     // ── Helpers ────────────────────────────────────────────────────────────────
 
     fn create_test_adapter() -> (TopOfBooksReader, MexcTobAdapter) {
-        let pairs = &[test_create_pair(BTC, USDT), test_create_pair(ETH, USDT)];
+        let pairs = &[TradingPair::new(BTC, USDT), TradingPair::new(ETH, USDT)];
         let (writer, reader) = create_top_of_books(pairs);
-        let pairs_converter = PairsConverter::new(pairs, "");
+        let pairs_converter = test_create_pairs_converter(pairs);
         (reader, MexcTobAdapter::new(writer, pairs_converter))
     }
 
@@ -172,7 +172,7 @@ mod tests {
     }
 
     fn symbol(pair: &TradingPair) -> String {
-        format!("{}{}", pair.base, pair.quote)
+        format!("{}_{}", pair.base, pair.quote)
     }
 
     // ── URL / subscription ─────────────────────────────────────────────────────
@@ -211,8 +211,8 @@ mod tests {
         assert_eq!(
             params,
             [
-                "spot@public.aggre.bookTicker.v3.api.pb@10ms@BTCUSDT",
-                "spot@public.aggre.bookTicker.v3.api.pb@10ms@ETHUSDT",
+                "spot@public.aggre.bookTicker.v3.api.pb@10ms@BTC_USDT",
+                "spot@public.aggre.bookTicker.v3.api.pb@10ms@ETH_USDT",
             ]
         );
     }
@@ -222,7 +222,7 @@ mod tests {
     #[tokio::test]
     async fn writes_tob_on_valid_message() {
         let (reader, adapter) = create_test_adapter();
-        let pair = test_create_pair(BTC, USDT);
+        let pair = TradingPair::new(BTC, USDT);
         let snap = test_create_tob_snapshot(1);
 
         adapter
@@ -236,7 +236,7 @@ mod tests {
     #[tokio::test]
     async fn overwrites_tob_on_subsequent_message() {
         let (reader, adapter) = create_test_adapter();
-        let pair = test_create_pair(BTC, USDT);
+        let pair = TradingPair::new(BTC, USDT);
 
         adapter
             .handle_message(&tob_message(&symbol(&pair), &test_create_tob_snapshot(1)))
@@ -253,8 +253,8 @@ mod tests {
     #[tokio::test]
     async fn tracks_multiple_pairs_independently() {
         let (reader, adapter) = create_test_adapter();
-        let btc = test_create_pair(BTC, USDT);
-        let eth = test_create_pair(ETH, USDT);
+        let btc = TradingPair::new(BTC, USDT);
+        let eth = TradingPair::new(ETH, USDT);
         let btc_snap = test_create_tob_snapshot(1);
         let eth_snap = test_create_tob_snapshot(2);
 
@@ -315,7 +315,7 @@ mod tests {
         };
         let wrapper = PushDataV3ApiWrapper {
             channel: "".to_string(),
-            symbol: Some("BTCUSDT".to_string()),
+            symbol: Some("BTC_USDT".to_string()),
             symbol_id: None,
             create_time: None,
             send_time: None,
@@ -337,7 +337,7 @@ mod tests {
         let (_, adapter) = create_test_adapter();
         assert!(
             adapter
-                .handle_message(&invalid_body_message("BTCUSDT"))
+                .handle_message(&invalid_body_message("BTC_USDT"))
                 .await
                 .is_err()
         );
@@ -348,8 +348,8 @@ mod tests {
     #[tokio::test]
     async fn connection_close_clears_all_tobs() {
         let (reader, adapter) = create_test_adapter();
-        let btc = test_create_pair(BTC, USDT);
-        let eth = test_create_pair(ETH, USDT);
+        let btc = TradingPair::new(BTC, USDT);
+        let eth = TradingPair::new(ETH, USDT);
 
         adapter
             .handle_message(&tob_message(&symbol(&btc), &test_create_tob_snapshot(1)))

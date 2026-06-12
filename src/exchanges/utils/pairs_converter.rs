@@ -1,3 +1,4 @@
+use crate::types::pair_definition::PairDefinition;
 use crate::types::trading_pair::TradingPair;
 use anyhow::{anyhow, Result};
 use std::collections::HashMap;
@@ -5,28 +6,20 @@ use std::collections::HashMap;
 #[derive(Clone)]
 pub struct PairsConverter {
     string_to_trading_pair: HashMap<String, TradingPair>,
-    trading_pair_to_string: HashMap<TradingPair, String>,
+    pair_to_definition: HashMap<TradingPair, PairDefinition>,
 }
 
 impl PairsConverter {
-    pub fn new(trading_pairs: &[TradingPair], separator: &str) -> Self {
-        let mut string_to_trading_pair = HashMap::with_capacity(trading_pairs.len());
-        let mut trading_pair_to_string = HashMap::with_capacity(trading_pairs.len());
+    pub fn new(pair_to_definition: HashMap<TradingPair, PairDefinition>) -> Self {
+        let mut string_to_trading_pair = HashMap::with_capacity(pair_to_definition.len());
 
-        for pair in trading_pairs {
-            let key = format!(
-                "{}{}{}",
-                pair.base.to_uppercase(),
-                separator,
-                pair.quote.to_uppercase()
-            );
-            string_to_trading_pair.insert(key.clone(), pair.clone());
-            trading_pair_to_string.insert(pair.clone(), key);
+        for (key, value) in pair_to_definition.iter() {
+            string_to_trading_pair.insert(value.symbol.clone(), key.clone());
         }
 
         Self {
             string_to_trading_pair,
-            trading_pair_to_string,
+            pair_to_definition,
         }
     }
 
@@ -42,9 +35,10 @@ impl PairsConverter {
     }
 
     pub fn get_pair_as_str(&self, pair: &TradingPair) -> Result<String> {
-        self.trading_pair_to_string
+        self.pair_to_definition
             .get(pair)
             .cloned()
+            .map(|def| def.symbol)
             .ok_or_else(|| anyhow!("Trading pair not registered: {:?}", pair))
     }
 }
@@ -52,7 +46,8 @@ impl PairsConverter {
 #[cfg(test)]
 mod tests {
     use super::*;
-
+    use crate::types::pair_definition::{TradingConstraints, TradingFees};
+    use rust_decimal::Decimal;
     // ── helpers ──────────────────────────────────────────────────────────────
 
     fn pair(base: &str, quote: &str) -> TradingPair {
@@ -62,44 +57,40 @@ mod tests {
         }
     }
 
-    /// Build a converter with BTC/USDT and ETH/USDT using the given separator.
-    fn default_converter(sep: &str) -> PairsConverter {
-        PairsConverter::new(&[pair("btc", "usdt"), pair("eth", "usdt")], sep)
+    fn definition(symbol: &str) -> PairDefinition {
+        PairDefinition {
+            symbol: symbol.to_string(),
+            fees: TradingFees {
+                taker_fee: Decimal::new(1, 3), // 0.001
+            },
+            constraints: TradingConstraints {
+                base_min_size: Decimal::new(1, 4),
+                quote_min_size: Decimal::new(1, 2),
+                base_increment: Decimal::new(1, 8),
+                quote_increment: Decimal::new(1, 2),
+            },
+        }
     }
 
-    // ── new / round-trip ─────────────────────────────────────────────────────
-
-    #[test]
-    fn keys_are_uppercased() {
-        let c = default_converter("-");
-        assert!(c.get_pair("BTC-USDT").is_ok());
-        assert!(c.get_pair("ETH-USDT").is_ok());
+    /// Build a converter with BTC/USDT and ETH/USDT.
+    fn default_converter() -> PairsConverter {
+        PairsConverter::new(HashMap::from([
+            (pair("btc", "usdt"), definition("BTC-USDT")),
+            (pair("eth", "usdt"), definition("ETH-USDT")),
+        ]))
     }
 
-    #[test]
-    fn separator_is_respected() {
-        assert!(default_converter("").get_pair("BTCUSDT").is_ok());
-        assert!(default_converter("/").get_pair("BTC/USDT").is_ok());
-        assert!(default_converter("-").get_pair("BTC-USDT").is_ok());
-    }
-
-    #[test]
-    fn lowercase_input_is_normalised() {
-        let c = PairsConverter::new(&[pair("BTC", "USDT")], "-");
-        assert!(c.get_pair("BTC-USDT").is_ok());
-    }
-
-    // ── get_pair ─────────────────────────────────────────────────────────────
+    // ── get_pair ──────────────────────────────────────────────────────────────
 
     #[test]
     fn get_pair_returns_correct_struct() {
-        let c = default_converter("-");
+        let c = default_converter();
         assert_eq!(c.get_pair("BTC-USDT").unwrap(), pair("btc", "usdt"));
     }
 
     #[test]
     fn get_pair_unknown_symbol_is_err() {
-        let c = default_converter("-");
+        let c = default_converter();
         assert!(c.get_pair("XRP-USDT").is_err());
     }
 
@@ -107,13 +98,13 @@ mod tests {
 
     #[test]
     fn get_pair_as_str_returns_correct_symbol() {
-        let c = default_converter("-");
+        let c = default_converter();
         assert_eq!(c.get_pair_as_str(&pair("btc", "usdt")).unwrap(), "BTC-USDT");
     }
 
     #[test]
     fn get_pair_as_str_unregistered_pair_is_err() {
-        let c = default_converter("-");
+        let c = default_converter();
         assert!(c.get_pair_as_str(&pair("xrp", "usdt")).is_err());
     }
 
@@ -121,7 +112,7 @@ mod tests {
 
     #[test]
     fn get_all_symbols_returns_all_keys() {
-        let c = default_converter("-");
+        let c = default_converter();
         let mut symbols = c.get_all_symbols();
         symbols.sort();
         assert_eq!(symbols, vec!["BTC-USDT", "ETH-USDT"]);
@@ -129,7 +120,7 @@ mod tests {
 
     #[test]
     fn empty_converter_has_no_symbols() {
-        let c = PairsConverter::new(&[], "-");
+        let c = PairsConverter::new(HashMap::new());
         assert!(c.get_all_symbols().is_empty());
     }
 
@@ -137,7 +128,7 @@ mod tests {
 
     #[test]
     fn string_to_pair_and_back_is_identity() {
-        let c = default_converter("-");
+        let c = default_converter();
         let original = pair("btc", "usdt");
         let sym = c.get_pair_as_str(&original).unwrap();
         let recovered = c.get_pair(&sym).unwrap();

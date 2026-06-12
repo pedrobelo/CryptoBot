@@ -132,7 +132,7 @@ mod tests {
     use super::*;
     use crate::exchanges::network::rest::rest_http::MockHttpTransport;
     use crate::exchanges::network::types::WsMessage;
-    use crate::exchanges::test_utils::{test_create_pair, test_create_tob_snapshot};
+    use crate::exchanges::test_utils::{test_create_pairs_converter, test_create_tob_snapshot};
     use crate::exchanges::types::top_of_books::{create_top_of_books, TopOfBooksReader};
     use crate::types::trading_pair::TradingPair;
     use std::collections::HashMap;
@@ -161,9 +161,9 @@ mod tests {
     }
 
     fn create_test_adapter() -> (TopOfBooksReader, KucoinTobAdapter<MockHttpTransport>) {
-        let pairs = &[test_create_pair(BTC, USDT), test_create_pair(ETH, USDT)];
+        let pairs = &[TradingPair::new(BTC, USDT), TradingPair::new(ETH, USDT)];
         let (writer, reader) = create_top_of_books(pairs);
-        let pairs_converter = PairsConverter::new(pairs, "-");
+        let pairs_converter = test_create_pairs_converter(pairs);
 
         let mut mock_transport = MockHttpTransport::default();
         mock_transport
@@ -192,7 +192,7 @@ mod tests {
                 },
         } = snap;
 
-        let symbol = format!("{}-{}", pair.base, pair.quote);
+        let symbol = format!("{}_{}", pair.base, pair.quote);
 
         let json = serde_json::json!({
             "type": "message",
@@ -210,7 +210,7 @@ mod tests {
 
     fn invalid_data_message(data_json: &str) -> WsMessage {
         let json = format!(
-            r#"{{"type":"message","topic":"/spotMarket/level1:BTC-USDT","data":{data_json}}}"#
+            r#"{{"type":"message","topic":"/spotMarket/level1:BTC_USDT","data":{data_json}}}"#
         );
         WsMessage::Text(json.into())
     }
@@ -245,7 +245,7 @@ mod tests {
 
         let mut symbols: Vec<&str> = topic.split(':').nth(1).unwrap().split(',').collect();
         symbols.sort();
-        assert_eq!(symbols, ["BTC-USDT", "ETH-USDT"]);
+        assert_eq!(symbols, ["BTC_USDT", "ETH_USDT"]);
     }
 
     // ── Message handling ───────────────────────────────────────────────────────
@@ -253,7 +253,7 @@ mod tests {
     #[tokio::test]
     async fn writes_tob_on_valid_message() {
         let (reader, adapter) = create_test_adapter();
-        let pair = test_create_pair(BTC, USDT);
+        let pair = TradingPair::new(BTC, USDT);
         let snap = test_create_tob_snapshot(1);
 
         adapter
@@ -267,7 +267,7 @@ mod tests {
     #[tokio::test]
     async fn overwrites_tob_on_subsequent_message() {
         let (reader, adapter) = create_test_adapter();
-        let pair = test_create_pair(BTC, USDT);
+        let pair = TradingPair::new(BTC, USDT);
 
         adapter
             .handle_message(&tob_message(&pair, &test_create_tob_snapshot(1)))
@@ -284,8 +284,8 @@ mod tests {
     #[tokio::test]
     async fn tracks_multiple_pairs_independently() {
         let (reader, adapter) = create_test_adapter();
-        let btc = test_create_pair(BTC, USDT);
-        let eth = test_create_pair(ETH, USDT);
+        let btc = TradingPair::new(BTC, USDT);
+        let eth = TradingPair::new(ETH, USDT);
         let btc_snap = test_create_tob_snapshot(1);
         let eth_snap = test_create_tob_snapshot(2);
 
@@ -376,8 +376,8 @@ mod tests {
     #[tokio::test]
     async fn connection_close_clears_all_tobs() {
         let (reader, adapter) = create_test_adapter();
-        let btc = test_create_pair(BTC, USDT);
-        let eth = test_create_pair(ETH, USDT);
+        let btc = TradingPair::new(BTC, USDT);
+        let eth = TradingPair::new(ETH, USDT);
 
         adapter
             .handle_message(&tob_message(&btc, &test_create_tob_snapshot(1)))
