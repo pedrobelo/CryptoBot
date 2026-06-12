@@ -9,7 +9,37 @@ mod common;
 mod test_utils;
 
 use crate::exchanges::network::rest::rest_http::HttpTransport;
+use crate::types::funds::Funds;
+use crate::types::pair_definition::{TradingConstraints, TradingFees};
+use crate::types::trading_pair::TradingPair;
+use std::collections::{HashMap, HashSet};
 
+use crate::exchanges::mexc::rest_client::api_get_fills::TradeFill;
+#[cfg(test)]
+use mockall::automock;
+use rust_decimal::Decimal;
+
+#[cfg_attr(test, automock)]
+pub trait MexcRestClient {
+    async fn get_account_information(&self) -> anyhow::Result<HashMap<String, Funds>>;
+    async fn get_exchange_information(
+        &self,
+    ) -> anyhow::Result<HashSet<(String, TradingPair, TradingConstraints)>>;
+    async fn get_fills(&self, symbol: &str, order_id: &str) -> anyhow::Result<Vec<TradeFill>>;
+    async fn query_symbol_commissions(
+        &self,
+        symbols: &[String],
+    ) -> anyhow::Result<HashMap<String, TradingFees>>;
+    async fn is_order_complete(&self, symbol: &str, order_id: &str) -> anyhow::Result<bool>;
+    async fn place_order(
+        &self,
+        symbol: &str,
+        quantity: Decimal,
+        client_order_id: &str,
+    ) -> anyhow::Result<String>;
+}
+
+#[derive(Clone)]
 pub struct RestClient<T: HttpTransport> {
     pub(super) api_key: String,
     pub(super) secret_key: String,
@@ -23,5 +53,36 @@ impl<T: HttpTransport> RestClient<T> {
             secret_key,
             transport,
         }
+    }
+}
+
+impl<T: HttpTransport> MexcRestClient for RestClient<T> {
+    async fn get_account_information(&self) -> anyhow::Result<HashMap<String, Funds>> {
+        self.get_account_information().await
+    }
+    async fn get_exchange_information(
+        &self,
+    ) -> anyhow::Result<HashSet<(String, TradingPair, TradingConstraints)>> {
+        self.get_exchange_information().await
+    }
+    async fn get_fills(&self, symbol: &str, order_id: &str) -> anyhow::Result<Vec<TradeFill>> {
+        self.get_fills(symbol, order_id).await
+    }
+    async fn query_symbol_commissions(
+        &self,
+        symbols: &[String],
+    ) -> anyhow::Result<HashMap<String, TradingFees>> {
+        self.query_symbol_commissions(symbols).await
+    }
+    async fn is_order_complete(&self, symbol: &str, order_id: &str) -> anyhow::Result<bool> {
+        self.is_order_complete(symbol, order_id).await
+    }
+    async fn place_order(
+        &self,
+        symbol: &str,
+        quantity: Decimal,
+        client_order_id: &str,
+    ) -> anyhow::Result<String> {
+        self.place_order(symbol, quantity, client_order_id).await
     }
 }
