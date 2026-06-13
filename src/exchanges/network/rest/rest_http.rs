@@ -13,15 +13,19 @@ use mockall::automock;
 
 #[cfg_attr(test, automock)]
 pub trait HttpTransport {
-    async fn get<H: Serialize + 'static>(&self, url: &str, headers: H) -> Result<String>;
+    fn get<H: Serialize + Send + 'static>(
+        &self,
+        url: &str,
+        headers: H,
+    ) -> impl Future<Output = Result<String>> + Send;
 
-    async fn post<H: Serialize + 'static>(
+    fn post<H: Serialize + Send + 'static>(
         &self,
         url: &str,
         content_type: ContentType,
         headers: H,
         body: &str,
-    ) -> Result<String>;
+    ) -> impl Future<Output = Result<String>> + Send;
 }
 
 // -------------------------------------------------------------------------------------------------

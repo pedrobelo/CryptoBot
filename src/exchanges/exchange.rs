@@ -11,7 +11,6 @@ use std::collections::HashMap;
 
 #[cfg_attr(test, automock)]
 pub trait Exchange {
-    fn new(trading_pairs: Vec<TradingPair>) -> Self;
     fn get_quote(&self, pair: &TradingPair) -> Result<TopOfBook>;
     async fn execute_order(&self, pair: &TradingPair, quantity: Decimal) -> Result<TradeBreakdown>;
     async fn get_pair_definitions(&self) -> HashMap<TradingPair, PairDefinition>;

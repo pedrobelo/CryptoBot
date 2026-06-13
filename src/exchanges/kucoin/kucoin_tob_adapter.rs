@@ -1,6 +1,5 @@
 use crate::exchanges::exchange_adapter::WsAdapter2;
-use crate::exchanges::kucoin::rest_client::RestClient;
-use crate::exchanges::network::rest::rest_http::HttpTransport;
+use crate::exchanges::kucoin::rest_client::KucoinRestClient;
 use crate::exchanges::network::types::WsMessage;
 use crate::exchanges::types::top_of_book::{PriceLevel, TopOfBook};
 use crate::exchanges::types::top_of_books::TopOfBooksWriter;
@@ -11,19 +10,19 @@ use serde::Deserialize;
 use tracing::warn;
 
 #[allow(dead_code)]
-pub struct KucoinTobAdapter<T: HttpTransport> {
+pub struct KucoinTobAdapter<C: KucoinRestClient> {
     top_of_books_writer: TopOfBooksWriter,
     pairs_converter: PairsConverter,
-    rest_client: RestClient<T>,
+    rest_client: C,
 }
 
 #[allow(dead_code)]
-impl<T: HttpTransport> KucoinTobAdapter<T> {
+impl<C: KucoinRestClient> KucoinTobAdapter<C> {
     pub fn new(
         top_of_books_writer: TopOfBooksWriter,
         pairs_converter: PairsConverter,
-        rest_client: RestClient<T>,
-    ) -> KucoinTobAdapter<T> {
+        rest_client: C,
+    ) -> KucoinTobAdapter<C> {
         Self {
             top_of_books_writer,
             pairs_converter,
@@ -32,7 +31,7 @@ impl<T: HttpTransport> KucoinTobAdapter<T> {
     }
 }
 
-impl<T: HttpTransport + 'static> WsAdapter2 for KucoinTobAdapter<T> {
+impl<C: KucoinRestClient + 'static> WsAdapter2 for KucoinTobAdapter<C> {
     async fn generate_url(&self) -> Result<String> {
         let (endpoint, token) = self.rest_client.get_public_token().await?;
         Ok(format!("{endpoint}?token={token}"))
@@ -130,51 +129,33 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::exchanges::network::rest::rest_http::MockHttpTransport;
+    use crate::exchanges::kucoin::rest_client::MockKucoinRestClient;
     use crate::exchanges::network::types::WsMessage;
     use crate::exchanges::test_utils::{test_create_pairs_converter, test_create_tob_snapshot};
     use crate::exchanges::types::top_of_books::{create_top_of_books, TopOfBooksReader};
     use crate::types::trading_pair::TradingPair;
-    use std::collections::HashMap;
 
     const BTC: &str = "BTC";
     const ETH: &str = "ETH";
     const USDT: &str = "USDT";
 
     // ── Helpers ────────────────────────────────────────────────────────────────
-
-    fn make_ws_token_response() -> String {
-        r#"{
-            "code": "200000",
-            "data": {
-                "token": "abc123token",
-                "instanceServers": [{
-                    "endpoint": "wss://ws-api.kucoin.com/endpoint",
-                    "encrypt": true,
-                    "protocol": "websocket",
-                    "pingInterval": 18000,
-                    "pingTimeout": 10000
-                }]
-            }
-        }"#
-        .to_string()
-    }
-
-    fn create_test_adapter() -> (TopOfBooksReader, KucoinTobAdapter<MockHttpTransport>) {
+    fn create_test_adapter() -> (TopOfBooksReader, KucoinTobAdapter<MockKucoinRestClient>) {
         let pairs = &[TradingPair::new(BTC, USDT), TradingPair::new(ETH, USDT)];
         let (writer, reader) = create_top_of_books(pairs);
         let pairs_converter = test_create_pairs_converter(pairs);
 
-        let mut mock_transport = MockHttpTransport::default();
-        mock_transport
-            .expect_post()
-            .returning(|_, _, _: HashMap<String, String>, _| Ok(make_ws_token_response()));
+        let mut mock_transport = MockKucoinRestClient::default();
+        mock_transport.expect_get_public_token().returning(|| {
+            Box::pin(async move {
+                Ok((
+                    "wss://ws-api.kucoin.com/endpoint".to_string(),
+                    "abc123token".to_string(),
+                ))
+            })
+        });
 
-        let adapter = KucoinTobAdapter::new(
-            writer,
-            pairs_converter.clone(),
-            RestClient::new("".into(), "".into(), "".into(), mock_transport),
-        );
+        let adapter = KucoinTobAdapter::new(writer, pairs_converter.clone(), mock_transport);
         (reader, adapter)
     }
 

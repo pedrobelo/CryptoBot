@@ -8,19 +8,18 @@ mod common;
 #[cfg(test)]
 mod test_utils;
 
+use crate::exchanges::mexc::rest_client::api_get_fills::TradeFill;
 use crate::exchanges::network::rest::rest_http::HttpTransport;
 use crate::types::funds::Funds;
 use crate::types::pair_definition::{TradingConstraints, TradingFees};
 use crate::types::trading_pair::TradingPair;
+use rust_decimal::Decimal;
 use std::collections::{HashMap, HashSet};
 
-use crate::exchanges::mexc::rest_client::api_get_fills::TradeFill;
 #[cfg(test)]
-use mockall::automock;
-use rust_decimal::Decimal;
+use mockall::mock;
 
-#[cfg_attr(test, automock)]
-pub trait MexcRestClient {
+pub trait MexcRestClient: Clone + Send + Sync {
     async fn get_account_information(&self) -> anyhow::Result<HashMap<String, Funds>>;
     async fn get_exchange_information(
         &self,
@@ -56,7 +55,7 @@ impl<T: HttpTransport> RestClient<T> {
     }
 }
 
-impl<T: HttpTransport> MexcRestClient for RestClient<T> {
+impl<T: HttpTransport + Clone + Send + Sync> MexcRestClient for RestClient<T> {
     async fn get_account_information(&self) -> anyhow::Result<HashMap<String, Funds>> {
         self.get_account_information().await
     }
@@ -84,5 +83,22 @@ impl<T: HttpTransport> MexcRestClient for RestClient<T> {
         client_order_id: &str,
     ) -> anyhow::Result<String> {
         self.place_order(symbol, quantity, client_order_id).await
+    }
+}
+
+#[cfg(test)]
+mock! {
+    pub MexcRestClient {}
+
+    impl Clone for MexcRestClient {
+        fn clone(&self) -> Self;
+    }
+    impl MexcRestClient for MexcRestClient {
+        async fn get_account_information(&self) -> anyhow::Result<HashMap<String, Funds>>;
+        async fn get_exchange_information(&self) -> anyhow::Result<HashSet<(String, TradingPair, TradingConstraints)>>;
+        async fn get_fills(&self, symbol: &str, order_id: &str) -> anyhow::Result<Vec<TradeFill>>;
+        async fn query_symbol_commissions(&self, symbols: &[String]) -> anyhow::Result<HashMap<String, TradingFees>>;
+        async fn is_order_complete(&self, symbol: &str, order_id: &str) -> anyhow::Result<bool>;
+        async fn place_order(&self, symbol: &str, quantity: Decimal, client_order_id: &str) -> anyhow::Result<String>;
     }
 }
