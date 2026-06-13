@@ -4,8 +4,9 @@ use crate::types::pair_definition::{PairDefinition, TradingConstraints, TradingF
 use crate::types::trading_pair::TradingPair;
 use rust_decimal::prelude::FromPrimitive;
 use rust_decimal::Decimal;
+use std::collections::HashSet;
 
-pub fn test_create_pairs_converter(trading_pairs: &[TradingPair]) -> PairsConverter {
+pub fn test_create_pairs_converter(trading_pairs: &HashSet<TradingPair>) -> PairsConverter {
     PairsConverter::new(
         trading_pairs
             .iter()
