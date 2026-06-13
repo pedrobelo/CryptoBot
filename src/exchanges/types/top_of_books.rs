@@ -4,7 +4,7 @@ use crate::exchanges::types::top_of_book::{
 use crate::exchanges::types::top_of_books::TopOfBooksError::UnrecognizedTradingPair;
 use crate::types::trading_pair::TradingPair;
 use anyhow::Result;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use thiserror::Error;
 
 #[derive(Debug, Error)]
@@ -15,7 +15,9 @@ pub enum TopOfBooksError {
     UnrecognizedTradingPair(TradingPair),
 }
 
-pub fn create_top_of_books(trading_pairs: &[TradingPair]) -> (TopOfBooksWriter, TopOfBooksReader) {
+pub fn create_top_of_books(
+    trading_pairs: &HashSet<TradingPair>,
+) -> (TopOfBooksWriter, TopOfBooksReader) {
     let books: HashMap<TradingPair, (TopOfBookWriter, TopOfBookReader)> = trading_pairs
         .iter()
         .map(|pair| (pair.clone(), create_top_of_book()))
@@ -170,7 +172,7 @@ mod tests {
     // ── helpers ───────────────────────────────────────────────────────────────
 
     fn make_books(pairs: &[TradingPair]) -> (TopOfBooksWriter, TopOfBooksReader) {
-        create_top_of_books(pairs)
+        create_top_of_books(&pairs.iter().map(|pair| pair.clone()).collect())
     }
 
     fn snap(bid_price: &str, bid_size: &str, ask_price: &str, ask_size: &str) -> TopOfBook {

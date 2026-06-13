@@ -119,9 +119,11 @@ mod tests {
     // ── Helpers ────────────────────────────────────────────────────────────────
 
     fn create_test_adapter() -> (TopOfBooksReader, MexcTobAdapter) {
-        let pairs = &[TradingPair::new(BTC, USDT), TradingPair::new(ETH, USDT)];
-        let (writer, reader) = create_top_of_books(pairs);
-        let pairs_converter = test_create_pairs_converter(pairs);
+        let pairs = [TradingPair::new(BTC, USDT), TradingPair::new(ETH, USDT)]
+            .into_iter()
+            .collect();
+        let (writer, reader) = create_top_of_books(&pairs);
+        let pairs_converter = test_create_pairs_converter(&pairs);
         (reader, MexcTobAdapter::new(writer, pairs_converter))
     }
 

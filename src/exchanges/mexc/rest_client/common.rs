@@ -37,9 +37,7 @@ impl<T: HttpTransport> RestClient<T> {
 
     fn sign<P: Serialize>(&self, params: &P) -> Result<String> {
         let query = serde_urlencoded::to_string(params)?;
-        println!("Sign query: {}", query);
         let signature = hmac_sha256(&query, &self.secret_key);
-        println!("Sign signature: {}", signature);
         Ok(format!("{query}&signature={signature}"))
     }
 
