@@ -10,14 +10,35 @@ impl<T: HttpTransport> RestClient<T> {
         &self,
         order_id: &str,
         trading_pair: &str,
-    ) -> Result<GetOrderResponse> {
+    ) -> Result<KucoinOrderStatus> {
         let path = format!("/api/v1/hf/orders/{}", order_id);
         let query = GetOrderRequest {
             symbol: trading_pair.to_string(),
         };
 
         let res: KucoinResponse<GetOrderResponse> = self.signed_get(&path, &query).await?;
-        Ok(res.data)
+        Ok(res.data.into())
+    }
+}
+
+#[derive(Debug, PartialEq)]
+pub struct KucoinOrderStatus {
+    pub active: bool,
+    pub base_qty: Decimal,
+    pub quote_qty: Decimal,
+    pub fee: Decimal,
+    pub fee_coin: String,
+}
+
+impl From<GetOrderResponse> for KucoinOrderStatus {
+    fn from(o: GetOrderResponse) -> Self {
+        Self {
+            active: o.active,
+            base_qty: o.deal_size,
+            quote_qty: o.deal_funds,
+            fee: o.fee,
+            fee_coin: o.fee_currency,
+        }
     }
 }
 
@@ -46,8 +67,8 @@ pub struct GetOrderResponse {
 
 #[cfg(test)]
 mod tests {
-    use crate::exchanges::kucoin::rest_client::api_get_order_by_id::GetOrderResponse;
-    use crate::exchanges::kucoin::rest_client::common::{KucoinAuthHeaders, OrderSide, OrderType};
+    use crate::exchanges::kucoin::rest_client::api_get_order_by_id::KucoinOrderStatus;
+    use crate::exchanges::kucoin::rest_client::common::KucoinAuthHeaders;
     use crate::exchanges::kucoin::rest_client::test_utils::{get_auth_headers, make_client};
     use crate::exchanges::network::rest::rest_test_utils::{
         mock_get, mock_get_bad_json, mock_get_error,
@@ -137,18 +158,13 @@ mod tests {
         )
     }
 
-    fn get_order_output() -> GetOrderResponse {
-        GetOrderResponse {
-            id: ORDER_ID.to_string(),
-            client_oid: "5c52e11203aa677f33e493fb".to_string(),
-            symbol: "BTC-USDT".to_string(),
-            r#type: OrderType::Market,
-            side: OrderSide::Buy,
-            deal_funds: Decimal::ZERO,
-            deal_size: Decimal::ZERO,
-            fee: Decimal::ZERO,
-            fee_currency: "USDT".to_string(),
+    fn get_order_output() -> KucoinOrderStatus {
+        KucoinOrderStatus {
             active: false,
+            base_qty: Decimal::ZERO,
+            quote_qty: Decimal::ZERO,
+            fee: Decimal::ZERO,
+            fee_coin: "USDT".to_string(),
         }
     }
 }

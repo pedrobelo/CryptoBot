@@ -34,6 +34,13 @@ impl PairsConverter {
             .ok_or_else(|| anyhow!("Unknown trading pair symbol: {}", pair))
     }
 
+    pub fn get_pair_definition(&self, pair: &TradingPair) -> Result<PairDefinition> {
+        self.pair_to_definition
+            .get(pair)
+            .cloned()
+            .ok_or_else(|| anyhow!("Unknown trading pair symbol: {}", pair))
+    }
+
     pub fn get_pair_as_str(&self, pair: &TradingPair) -> Result<String> {
         self.pair_to_definition
             .get(pair)
@@ -92,6 +99,24 @@ mod tests {
     fn get_pair_unknown_symbol_is_err() {
         let c = default_converter();
         assert!(c.get_pair("XRP-USDT").is_err());
+    }
+
+    // ── get_pair_definition ─────────────────────────────────────────────────────
+
+    #[test]
+    fn get_pair_definition_returns_exact_match() {
+        let c = default_converter();
+
+        let expected = definition("BTC-USDT");
+        let actual = c.get_pair_definition(&pair("btc", "usdt")).unwrap();
+
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn get_pair_definition_unknown_pair_is_err() {
+        let c = default_converter();
+        assert!(c.get_pair_definition(&pair("xrp", "usdt")).is_err());
     }
 
     // ── get_pair_as_str ───────────────────────────────────────────────────────

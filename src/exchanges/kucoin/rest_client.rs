@@ -1,4 +1,3 @@
-use crate::exchanges::kucoin::rest_client::api_get_order_by_id::GetOrderResponse;
 use crate::exchanges::network::rest::rest_http::HttpTransport;
 use crate::types::funds::Funds;
 use crate::types::pair_definition::{TradingConstraints, TradingFees};
@@ -7,12 +6,13 @@ use anyhow::Result;
 use rust_decimal::Decimal;
 use std::collections::{HashMap, HashSet};
 
+use crate::exchanges::kucoin::rest_client::api_get_order_by_id::KucoinOrderStatus;
 #[cfg(test)]
 use {mockall::mock, std::pin::Pin};
 
 mod api_get_accounts;
 mod api_get_fees;
-mod api_get_order_by_id;
+pub(crate) mod api_get_order_by_id;
 mod api_get_public_token;
 mod api_get_symbols;
 mod api_place_order;
@@ -31,8 +31,11 @@ pub trait KucoinRestClient: Clone + Send + Sync {
         quantity: Decimal,
         client_order_id: &str,
     ) -> Result<String>;
-    async fn get_order_by_id(&self, order_id: &str, trading_pair: &str)
-    -> Result<GetOrderResponse>;
+    async fn get_order_by_id(
+        &self,
+        order_id: &str,
+        trading_pair: &str,
+    ) -> Result<KucoinOrderStatus>;
 }
 
 #[derive(Clone)]
@@ -79,7 +82,7 @@ impl<T: HttpTransport + Clone + Send + Sync> KucoinRestClient for RestClient<T> 
         &self,
         order_id: &str,
         trading_pair: &str,
-    ) -> Result<GetOrderResponse> {
+    ) -> Result<KucoinOrderStatus> {
         self.get_order_by_id(order_id, trading_pair).await
     }
 }
@@ -98,6 +101,6 @@ mock! {
         async fn get_accounts(&self) -> Result<HashMap<String, Funds>>;
         fn get_public_token(&self) -> Pin<Box<dyn Future<Output = Result<(String, String)>> + Send>>;
         async fn place_order(&self, symbol: &str, quantity: Decimal, client_order_id: &str) -> Result<String>;
-        async fn get_order_by_id(&self, order_id: &str, trading_pair: &str) -> Result<GetOrderResponse>;
+        async fn get_order_by_id(&self, order_id: &str, trading_pair: &str) -> Result<KucoinOrderStatus>;
     }
 }
