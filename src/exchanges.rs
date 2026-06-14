@@ -7,7 +7,7 @@ pub mod kucoin;
 pub mod mexc;
 pub mod network;
 mod test_utils;
-mod types;
+pub mod types;
 pub mod utils;
 
 #[derive(Debug, Display, Clone, Copy, Eq, Hash, PartialEq)]
